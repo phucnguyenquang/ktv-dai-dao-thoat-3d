@@ -1,6 +1,7 @@
 import "@fontsource/bungee/400.css";
 import "@fontsource/be-vietnam-pro/800.css";
 import "./style.css";
+import { assetRegistry } from "./assets";
 import { KTVAudio } from "./audio";
 import { joke } from "./dialogue";
 import { ClubRenderer3D } from "./renderer3d";
@@ -38,6 +39,19 @@ let hero = 0;
 let chosenMap = -1;
 let isDailyRun = false;
 let inGame = false;
+let firstPerson = false;
+let pitch = 0;
+let touchMode = matchMedia("(pointer: coarse)").matches;
+const mouseView = () => firstPerson && !touchMode;
+let moveId = -1;
+let lookId = -1;
+let lastX = 0;
+let lastY = 0;
+// A hybrid device can launch one round with a tap and another with a mouse.
+document.addEventListener("pointerdown", e => {
+  if (!inGame) touchMode = e.pointerType !== "mouse";
+}, true);
+const game = $("#game");
 let paused = false;
 let muted = false;
 let incident = "";
@@ -68,6 +82,8 @@ let popups: OverlayPopup[] = [];
 const bubbles = new Map<number, OverlayBubble>();
 
 const save = {
+  sensitivity: 100,
+  reduceMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
   musicVolume: 0.65,
   effectsVolume: 0.8,
   scores: [] as { hero: number; points: number; time: number }[],
@@ -94,6 +110,12 @@ function persist() {
   } catch {}
 }
 
+save.sensitivity = Number.isFinite(save.sensitivity) ? Math.min(200, Math.max(25, save.sensitivity)) : 100;
+function applyMotion() {
+  renderer.setReducedMotion(save.reduceMotion === true);
+  document.body.classList.toggle("reduced", save.reduceMotion === true);
+}
+applyMotion();
 audio.setVolumes(save.musicVolume, save.effectsVolume);
 audio.setMuted(muted);
 const audioOn = () => void audio.unlock();
@@ -109,12 +131,21 @@ function mixer() {
           `<label>${i ? "Hiệu ứng" : "Nhạc nền"} <input type="range" data-level="${key}" value="${save[key] * 100}" min="0" max="100"></label>`,
       )
       .join("") +
-    "</div>"
+    `<label>Độ nhạy <input id="sensitivity" type="range" min="25" max="200" step="5" value="${save.sensitivity}"></label>
+     <label>Giảm chuyển động <input id="reduceMotion" type="checkbox" ${save.reduceMotion ? "checked" : ""}></label></div>`
   );
 }
 
 document.addEventListener("input", (e) => {
   const el = e.target as HTMLInputElement;
+  if (el.id === "sensitivity") {
+    save.sensitivity = el.valueAsNumber;
+    persist();
+  } else if (el.id === "reduceMotion") {
+    save.reduceMotion = el.checked;
+    applyMotion();
+    persist();
+  }
   const key = el.dataset.level;
   if (key === "musicVolume" || key === "effectsVolume") {
     save[key] = el.valueAsNumber / 100;
@@ -137,6 +168,7 @@ function dialog(title: string, body: string) {
   modal.innerHTML = `<h2>${title}</h2>${body}${btn("close", "Đóng", "go")}`;
   modal.showModal();
   click("close", () => modal.close());
+  modal.onclose = () => modal.replaceChildren();
 }
 
 function trophy() {
@@ -167,6 +199,9 @@ function clearOverlays() {
 
 function lobby() {
   inGame = false;
+  releaseMouse();
+  firstPerson = false;
+  renderer.setFirstPerson(false);
   paused = false;
   serial++;
   clearOverlays();
@@ -180,7 +215,9 @@ function lobby() {
   menu.innerHTML = `<section id="lobby">
     <nav>
       ${btn("record", "🏆 <span>Bảng vàng</span>")}
-      <aside>${btn("help", "?")}${btn("sound", muted ? "🔇" : "🔊")}</aside>
+      <aside>
+        <button id="viewMode" aria-pressed="false">Góc nhìn thứ nhất</button>
+        ${btn("help", "?")}${btn("sound", muted ? "🔇" : "🔊")}</aside>
     </nav>
     <header>
       <i>★ KTV 3D • TÒA NHÀ 3 TẦNG ★</i>
@@ -258,25 +295,75 @@ function lobby() {
 
   click("record", trophy);
   click("sound", toggleMute);
+  click("viewMode", () => {
+    firstPerson = !firstPerson;
+    $("#viewMode").setAttribute("aria-pressed", String(firstPerson));
+    $("#start").textContent = firstPerson ? (touchMode ? "Bắt đầu ▶" : "Bắt đầu với chuột ▶") : "Chạy xuống Tầng 1 ▶";
+  });
   click("start", () => start());
   click("help", () =>
     dialog(
       "Luật xù bill 3D",
       `<p>Xuất phát ở <b>Tầng 3 (VIP)</b>, chạy qua cầu thang xuống <b>Tầng 2 (Karaoke)</b> rồi tới cửa kính <b>EXIT</b> ở <b>Tầng 1 (Sảnh)</b> trong 90 giây.</p>
-       <p><b>WASD / Mũi tên / Cần ảo</b>: Di chuyển<br>
-       <b>F / Chuột trái / Đập-Ném</b>: Quánh lộn đẩy lùi, nhặt & ném xô bia / đĩa trái cây / shisha / khăn lạnh, đập vỡ bàn kính VIP, cầu dao điện & dàn loa!<br>
+       ${touchMode ? `<p>Giữ cần bên trái để di chuyển. Trong góc nhìn thứ nhất, vuốt bên phải để nhìn quanh. Chạm Nhảy để vượt vật cản, Sập cửa để chặn người đuổi theo. Nút hành động thay đổi theo đồ vật ở gần.</p>` : `<p><b>WASD / Mũi tên / Cần ảo</b>: Di chuyển<br>
+       <b>F / Chuột trái</b>: Quánh lộn đẩy lùi, đập vỡ bàn kính VIP, cầu dao điện, dàn loa & ném đồ đang cầm!<br>
        <b>Shift / V / Nhảy</b>: Nhảy vượt ghế sofa, bàn kính, dây nhung (Parkour)<br>
-       <b>E</b>: Đóng sập cửa 3D chặn truy đuổi 2,2s hoặc nhờ chị em hỗ trợ<br>
-       <b>Space</b>: Tung chiêu đại gia (đạt chuỗi ×2 sẽ sạc lại chiêu 1 lần!)</p>${mixer()}`,
+       <b>E</b>: Đóng sập cửa 3D chặn truy đuổi 2,2s, nhặt xô bia / trái cây / shisha / khăn lạnh hoặc nhờ chị em hỗ trợ<br>
+       <b>Space</b>: Tung chiêu đại gia (đạt chuỗi ×2 sẽ sạc lại chiêu 1 lần!)</p>`}${mixer()}`,
     ),
   );
 }
 
 function resetInput() {
   keys.clear();
+  moveId = lookId = -1;
+  resetStick();
+}
+
+function resetStick() {
   joy = [0, 0];
   const dot = document.querySelector<HTMLElement>("#stick i");
   if (dot) dot.style.transform = "";
+}
+
+function releaseMouse() {
+  if (document.pointerLockElement === game) document.exitPointerLock();
+}
+
+function lockDenied() {
+  if (!inGame || !mouseView() || document.pointerLockElement === game) return;
+  pause(true);
+  $("#lockHint").textContent = "Chưa khóa được chuột. Thử lại hoặc chọn góc nhìn 45°.";
+}
+
+function captureMouse() {
+  if (!mouseView()) return;
+  $("#lockHint").textContent = "Di chuột để nhìn quanh · Esc để tạm dừng";
+  try {
+    // Some browsers signal failure only through pointerlockerror.
+    game.requestPointerLock()?.catch(lockDenied);
+  } catch {
+    lockDenied();
+  }
+}
+
+document.addEventListener("pointerlockerror", lockDenied);
+document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement === game) {
+    if (!inGame || paused || !mouseView()) releaseMouse();
+  } else if (inGame && mouseView()) {
+    pause(true);
+  }
+});
+document.addEventListener("mousemove", (event) => {
+  if (!inGame || paused || !mouseView() || document.pointerLockElement !== game) return;
+  turn(event.movementX, event.movementY, 0.0025);
+});
+
+function turn(dx: number, dy: number, scale: number) {
+  const gain = scale * save.sensitivity / 100;
+  round.p.yaw -= dx * gain;
+  pitch = Math.max(-1.35, Math.min(1.35, pitch - dy * gain));
 }
 
 function pause(val: boolean) {
@@ -286,7 +373,11 @@ function pause(val: boolean) {
   resetInput();
   const layer = document.querySelector<HTMLElement>("#pauseLayer");
   if (layer) layer.hidden = !val;
-  if (!val) audioOn();
+  if (val) releaseMouse();
+  else {
+    audioOn();
+    captureMouse();
+  }
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -294,14 +385,23 @@ document.addEventListener("visibilitychange", () => {
   audio.setPaused(document.hidden || paused);
 });
 window.addEventListener("blur", () => pause(true));
-window.addEventListener("resize", () => renderer.resize());
+window.addEventListener("resize", () => {
+  resetInput();
+  renderer.resize();
+});
 
 window.addEventListener("keydown", (e) => {
   if (!inGame || e.repeat) return;
-  if (e.key === "Escape") pause(!paused);
+  if (e.key === "Escape") {
+    // The browser may already have released the lock and paused this run.
+    pause(mouseView() || !paused);
+    return;
+  }
   if (paused) return;
+  if (mouseView() && document.pointerLockElement !== game) return;
   if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   keys.add(e.code);
+  if (e.code === "KeyR" && round.event === 3) $("#reject").click();
   if (e.code === "Space") round.skill();
   if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "KeyV")
     round.vault();
@@ -309,10 +409,29 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyF") round.brawlOrThrow();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
-$("#game").addEventListener("pointerdown", (e) => {
+game.addEventListener("pointerdown", (e) => {
   if (!inGame || paused || e.button !== 0) return;
-  round.brawlOrThrow();
+  if (e.pointerType !== "mouse") {
+    if (!touchMode || !firstPerson || lookId !== -1 || e.clientX < innerWidth * 0.35) return;
+    game.setPointerCapture(e.pointerId);
+    lookId = e.pointerId;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    return;
+  }
+  if (!firstPerson || document.pointerLockElement === game) round.brawlOrThrow();
 });
+game.addEventListener("pointermove", e => {
+  if (e.pointerId !== lookId || paused || !inGame) return;
+  turn(e.clientX - lastX, e.clientY - lastY, Math.PI / Math.min(innerWidth, innerHeight));
+  lastX = e.clientX;
+  lastY = e.clientY;
+});
+for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+  game.addEventListener(event, e => {
+    if (e.pointerId === lookId) lookId = -1;
+  });
+}
 
 function spawnOverlayFX(list: Sim3DFX[]) {
   const layer = document.querySelector<HTMLElement>("#fxLayer");
@@ -418,6 +537,9 @@ function start(map?: number, seed?: number, dailyFlag = false) {
   }
 
   round = new Round3D(hero, map, seed);
+  round.independentFacing = firstPerson;
+  pitch = 0;
+  renderer.setFirstPerson(firstPerson);
   incident = "";
   highlight = 0;
 
@@ -438,7 +560,8 @@ function start(map?: number, seed?: number, dailyFlag = false) {
   audio.setScene("run", round.map);
   renderer.mountRound(round);
 
-  menu.innerHTML = `<div id="hud">
+  menu.innerHTML = `<div id="hud" class="${firstPerson ? "eyes" : ""} ${touchMode ? "touch" : ""}">
+    <div id="bearing" aria-hidden="true"></div>
     <div id="vignette"></div>
     <div id="fxLayer"></div>
     <div id="top">
@@ -448,19 +571,21 @@ function start(map?: number, seed?: number, dailyFlag = false) {
       ${btn("pause", "Ⅱ")}
     </div>
     <div id="chain"></div>
-    <div id="toast"></div>
+    <div id="toast" role="status" aria-live="polite"></div>
     <div id="call" hidden>Mẹ gọi video… ${btn("reject", "Từ chối")}</div>
     <div id="stick"><i></i></div>
     <div class="actions">
       ${btn("brawl", "Đập · F")}
       ${btn("vault", "Nhảy · Shift")}
-      ${btn("use", "Sập cửa · E")}
+      ${btn("use", "Sập cửa")}
       ${btn("power", "")}
     </div>
     <div id="pauseLayer" class="cover" hidden>
       <h2>Tạm dừng</h2>
+      <div id="lockHint"></div>
       ${mixer()}
       ${btn("resume", "Chạy tiếp", "go")}
+      ${btn("diorama", "Chơi tiếp ở góc nhìn 45°")}
       ${btn("back", "Về phòng VIP")}
     </div>
   </div>`;
@@ -468,6 +593,15 @@ function start(map?: number, seed?: number, dailyFlag = false) {
   click("sound", toggleMute);
   click("pause", () => pause(true));
   click("resume", () => pause(false));
+  click("diorama", () => {
+    firstPerson = false;
+    round.independentFacing = false;
+    renderer.setFirstPerson(false);
+    $("#hud").classList.remove("eyes");
+    $("#reject").textContent = "Từ chối";
+    round.say("Góc nhìn 45°");
+    pause(false);
+  });
   click("back", lobby);
   click("reject", () => {
     round.spot = round.t + 4;
@@ -494,15 +628,14 @@ function start(map?: number, seed?: number, dailyFlag = false) {
   };
 
   const pad = $("#stick");
-  let pointerId = -1;
   pad.onpointerdown = (e) => {
-    if (pointerId !== -1 || paused) return;
-    pointerId = e.pointerId;
-    pad.setPointerCapture(pointerId);
+    if (moveId !== -1 || paused) return;
+    moveId = e.pointerId;
+    pad.setPointerCapture(moveId);
     moveJoy(e);
   };
   function moveJoy(e: PointerEvent) {
-    if (pointerId !== e.pointerId || paused) return;
+    if (moveId !== e.pointerId || paused) return;
     const b = pad.getBoundingClientRect();
     const x = e.clientX - b.x - b.width / 2;
     const y = e.clientY - b.y - b.height / 2;
@@ -516,12 +649,19 @@ function start(map?: number, seed?: number, dailyFlag = false) {
     $("#stick i").style.transform = `translate(${joy[0] * b.width * 0.3}px, ${joy[1] * b.width * 0.3}px)`;
   }
   pad.onpointermove = moveJoy;
-  pad.onlostpointercapture = () => {
-    pointerId = -1;
-    resetInput();
+  pad.onpointerup = pad.onpointercancel = pad.onlostpointercapture = (e: PointerEvent) => {
+    if (e.pointerId !== moveId) return;
+    moveId = -1;
+    resetStick();
   };
 
   inGame = true;
+  lastStepSfx = 0;
+  approachCue = "";
+  if (firstPerson && !touchMode) {
+    $("#reject").textContent = "Từ chối · R";
+    captureMouse();
+  }
   updateHud();
 }
 
@@ -535,17 +675,14 @@ function updateHud() {
   const dmgEl = $("#damageBill");
   dmgEl.textContent = r.damageBill > 0 ? `ĐỀN BÙ +${formatBill(r.damageBill)}` : "";
 
+  const hint = (label: string, key: string) => touchMode ? label : `${label} · ${key}`;
   const brawlBtn = $("#brawl");
   if (r.heldProp) {
-    brawlBtn.textContent = `Ném ${propLabels[r.heldProp.kind]} · F`;
-    brawlBtn.classList.add("lit");
-    brawlBtn.style.opacity = "1";
-  } else if (r.nearProp) {
-    brawlBtn.textContent = `Nhặt ${propLabels[r.nearProp.kind]} · F`;
+    brawlBtn.textContent = hint(`Ném ${propLabels[r.heldProp.kind]}`, "F");
     brawlBtn.classList.add("lit");
     brawlBtn.style.opacity = "1";
   } else {
-    brawlBtn.textContent = "Đập / Xô · F";
+    brawlBtn.textContent = hint("Đập / Xô", "F");
     brawlBtn.classList.toggle("lit", r.t >= r.meleeCd);
     brawlBtn.style.opacity = r.t >= r.meleeCd ? "1" : "0.5";
   }
@@ -564,34 +701,45 @@ function updateHud() {
         ? r.notice
         : r.event >= 0
           ? events[r.event]
-          : "";
+          : approachCue;
 
   $("#call").hidden = r.event !== 3;
 
   const powerBtn = $("#power");
   powerBtn.textContent = !r.skillReady
     ? "Đã dùng"
-    : ["⚡ Tăng tốc", "♫ Hét", "₫ Tung tiền"][hero] + " · Space";
+    : hint(["⚡ Tăng tốc", "♫ Hét", "₫ Tung tiền"][hero], "Space");
   powerBtn.style.opacity = r.skillReady ? "1" : "0.4";
   powerBtn.classList.toggle("recharged", r.skillRecharged && r.skillReady);
 
   const vaultBtn = $("#vault");
+  vaultBtn.textContent = hint("Nhảy", "Shift");
   const canVault = !!r.nearVault;
   vaultBtn.classList.toggle("lit", canVault);
   vaultBtn.style.opacity = canVault ? "1" : "0.48";
 
   const useBtn = $("#use");
   const n = r.nearNPC;
+  const tr = r.nearTrolley;
   const d = r.nearDoor;
+  const pr = r.nearProp;
+  const canSlam = !!d && !(d.state === "slammed" && d.lockedUntil > t) && dist2D(r.p, d) >= 0.65;
+  const pickFirst = !!pr && (!canSlam || dist2D(r.p, pr) <= dist2D(r.p, d!));
   if (r.apron > t) {
     useBtn.hidden = false;
-    useBtn.textContent = "Cởi tạp dề · E";
+    useBtn.textContent = hint("Cởi tạp dề", "E");
   } else if (n) {
     useBtn.hidden = false;
-    useBtn.textContent = `${names[n.id].split(" ")[0]} · E`;
-  } else if (d && !(d.state === "slammed" && d.lockedUntil > t)) {
+    useBtn.textContent = hint(`${names[n.id].split(" ")[0]}`, "E");
+  } else if (tr) {
     useBtn.hidden = false;
-    useBtn.textContent = "Sập cửa · E";
+    useBtn.textContent = hint("Đẩy xe phục vụ", "E");
+  } else if (pickFirst) {
+    useBtn.hidden = false;
+    useBtn.textContent = hint(`Nhặt ${propLabels[pr.kind]}`, "E");
+  } else if (canSlam) {
+    useBtn.hidden = false;
+    useBtn.textContent = hint("Sập cửa", "E");
   } else {
     useBtn.hidden = true;
   }
@@ -692,6 +840,7 @@ async function exportReceipt(
 
 function finish() {
   inGame = false;
+  releaseMouse();
   clearOverlays();
   const r = round;
   const win = r.end === "win";
@@ -765,6 +914,8 @@ function finish() {
 
 // Main 60Hz animation loop
 let lastFrame = performance.now();
+let lastStepSfx = 0;
+let approachCue = "";
 let lastHud = 0;
 
 function tickLoop(now: number) {
@@ -777,15 +928,16 @@ function tickLoop(now: number) {
     renderer.renderLobby(dt);
     return;
   }
-  if (paused) return;
+  if (paused || (mouseView() && document.pointerLockElement !== game)) return;
 
   const key = (a: string, b: string) => Number(keys.has(a) || keys.has(b));
   // Rotate input by +45° to align screen WASD/stick with the 45° diorama camera
   const rawX = joy[0] + key("KeyD", "ArrowRight") - key("KeyA", "ArrowLeft");
   const rawY = joy[1] + key("KeyS", "ArrowDown") - key("KeyW", "ArrowUp");
   const cos = Math.SQRT1_2;
-  const ix = rawX * cos + rawY * cos;
-  const iz = -rawX * cos + rawY * cos;
+  const { x: ix, z: iz } = firstPerson
+    ? round.viewMovement(rawX, -rawY)
+    : { x: (rawX + rawY) * cos, z: (rawY - rawX) * cos };
 
   if (hitstop > 0) {
     hitstop = Math.max(0, hitstop - dt);
@@ -802,22 +954,59 @@ function tickLoop(now: number) {
   const fx = round.drainFX();
   renderer.spawnFX(fx);
   spawnOverlayFX(fx);
-  renderer.update(round, dt, ix, iz);
+  renderer.update(round, dt, ix, iz, pitch);
+  if (firstPerson && round.guide) {
+    const angle = Math.atan2(round.guide.x - round.p.x, round.guide.z - round.p.z);
+    $("#bearing").style.transform = `rotate(${round.p.yaw - angle}rad)`;
+  }
   updateOverlays(dt);
 
   const sameFloorEnemies = round.enemies.filter(
     (e) => e.active && e.until <= round.t && e.floor === round.p.floor,
   );
-  const minD = sameFloorEnemies.length
-    ? Math.min(...sameFloorEnemies.map((e) => dist2D(e, round.p)))
-    : 20;
+  let nearEnemy = sameFloorEnemies[0];
+  let minD = 20;
+  for (const e of sameFloorEnemies) {
+    const d = dist2D(e, round.p);
+    if (d < minD) {
+      minD = d;
+      nearEnemy = e;
+    }
+  }
   const dangerLevel = Math.max(0, Math.min(1, 1 - minD / 10));
+  const inVipRoom =
+    round.p.floor === 2 && round.p.x >= 6 && round.p.x <= 14 && round.p.z >= 16.5;
+  const inBarCenter =
+    round.p.floor === 1 && round.p.x >= 5 && round.p.x <= 14 && round.p.z >= 10 && round.p.z <= 17;
+  const muffle = inVipRoom ? 0.15 : inBarCenter ? 0.05 : 0.85;
   audio.update({
     remaining: round.clock,
     remix: round.event === 4,
     danger: dangerLevel,
     percussion: round.event === 8,
+    muffle,
   });
+
+  // Spatial footsteps & muted-friendly directional approach caption
+  if (nearEnemy && minD < 10.5) {
+    const dx = nearEnemy.x - round.p.x;
+    const dz = nearEnemy.z - round.p.z;
+    const fx = Math.sin(round.p.yaw);
+    const fz = Math.cos(round.p.yaw);
+    const rightDot = (dx * -fz + dz * fx) / Math.max(0.1, minD);
+    const fwdDot = (dx * fx + dz * fz) / Math.max(0.1, minD);
+    if (nearEnemy.moving && round.t - lastStepSfx >= 0.38) {
+      lastStepSfx = round.t;
+      audio.playFootstep(rightDot, Math.max(0, 1 - minD / 10.5));
+    }
+    const dirLabel =
+      Math.abs(rightDot) > 0.55
+        ? rightDot > 0 ? "bên phải" : "bên trái"
+        : fwdDot >= 0 ? "phía trước" : "phía sau";
+    approachCue = `${names[nearEnemy.id]} đang tới (${dirLabel})`;
+  } else {
+    approachCue = "";
+  }
 
   const vig = document.querySelector<HTMLElement>("#vignette");
   if (vig) {
@@ -838,6 +1027,13 @@ if (import.meta.env.DEV) {
   Object.assign(window, {
     debugKTV3D: {
       start,
+      assets: assetRegistry,
+      get scene() {
+        return renderer.scene;
+      },
+      get camera() {
+        return renderer.camera;
+      },
       get round() {
         return round;
       },
@@ -846,6 +1042,22 @@ if (import.meta.env.DEV) {
       },
       get fps() {
         return Math.round(smoothedFps);
+      },
+      get fpHandState() {
+        return renderer.fpHandState;
+      },
+      get fpHandsLoaded() {
+        return renderer.fpHandsLoaded;
+      },
+      get renderInfo() {
+        const info = renderer.renderer.info.render;
+        const mem = renderer.renderer.info.memory;
+        return {
+          calls: info.calls,
+          triangles: info.triangles,
+          geometries: mem.geometries,
+          textures: mem.textures,
+        };
       },
     },
   });

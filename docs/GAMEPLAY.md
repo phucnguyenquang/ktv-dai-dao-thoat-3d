@@ -2,19 +2,43 @@
 
 Phúc, Gà and Bon have 47,000đ between them and an 18,680,000đ–48,680,000đ karaoke bill on **Tầng 3 (VIP Suites)**. Escape down through **Tầng 2 (Karaoke & Bar)** to **Tầng 1 (Sảnh Lễ Tân)** and reach the neon glass `EXIT` doors within 90 seconds.
 
+## Current play and planned changes
+
+The default 45° diorama uses screen-relative movement, wall cutaway and a world-space guide arrow. Escape toggles pause in this view. A 90-second starting clock governs the run. Fast routes can still finish before the guard and accountant activate.
+
+### Desktop first person
+
+In the lobby, select **Góc nhìn thứ nhất** then **Bắt đầu với chuột**. Mouse motion turns and tilts the view. W/S moves forward and backward, A/D strafes and the bottom compass points to the next waypoint. Looking up or down does not change movement speed. Assisted throws leave facing unchanged. F or left click throws a held prop or performs a melee shove (never accidentally picking up a ground prop); E handles contextual door slams, NPC assists and prop pickups (choosing the closer target when both are in range). R dismisses the video call while the pointer is locked.
+
+Escape or loss of mouse capture pauses the run. Select **Chạy tiếp** to recapture the mouse or **Chơi tiếp ở góc nhìn 45°** to continue the same round in the diorama. Retry keeps the current view. Returning to the lobby resets the selection. The desktop HUD hides the virtual joystick.
+
+### Touch input
+
+Tap **Góc nhìn thứ nhất** and **Bắt đầu**. The left stick moves the player while a right-side swipe controls look. A third contact can trigger a skill, jump or contextual action. Camera drags cannot trigger a shove or pickup. Cancelled contacts, rotation and lost focus clear the associated input. Touch play uses the pause button without requesting mouse lock.
+
+The help and pause panels expose **Độ nhạy** (25–200%, default 100%) and **Giảm chuyển động** (initially follows the device preference). The saved settings affect both views where applicable. Reduced motion suppresses shake, decorative effects and lobby orbit. Player turns and vault height remain responsive.
+
+| Window | Planned change | Current behavior |
+| --- | --- | --- |
+| W13 | Continuous traversal | Instant floor changes |
+
+See the [tracker](TRACKER.md) for current status. These proposals do not change the key bindings below.
+
 ## 3-Floor Architecture
 
-- **Tầng 3 (Floor index 2 — VIP Suites)**: Dim warm brass lighting, tufted velvet booths, low glass tables (`vaultable`), hinged VIP room doors. Hero and Manager start here.
+- **Tầng 3 (Floor index 2 — VIP Suites)**: Dim warm brass lighting, tufted velvet booths, low glass tables (`vaultable`), hinged VIP room doors. The player starts between a vaultable glass bill table and a booth in VIP 303. Follow the carpet through the hinged door into the corridor. The manager starts outside the suite.
 - **Tầng 2 (Floor index 1 — Karaoke & Bar)**: Neon cyan/magenta hallway, central bar counter, `STAFF` shortcut door, Guard patrol with 3D SpotLight flashlight cone. Connected to Tầng 3 and Tầng 1 by a staircase and an escalator.
 - **Tầng 1 (Floor index 0 — Sảnh Lễ Tân)**: Bright dark-marble lobby, velvet stanchion ropes (`vaultable`), reception desk, Accountant patrol, and the glowing `EXIT` glass doors.
-- **Escalator Rule**: Running *down* an upward-moving escalator slows movement by 40% unless you use the staircase or vault past obstacles.
+- **Landings**: Stairs and escalators place the player at the far end of the next floor. Cross the bar area on Tầng 2 and the reception hall on Tầng 1. The arrow guides you to the current stair entrance before switching floors.
+- **Transition timing** — Entry row 3 smoothly descends to row 21 on the floor below via continuous `StairTransit` (`0.85s` staircase, `0.62s` down-escalator with `1.5s` `1.4×` boost, `1.35s` up-escalator) with zero camera jump, dual-floor visibility during transit, and `0.9s` post-landing cooldown. Occupied landings nudge 1 cell sideways when walkable. Pursuers use the same continuous stair transit.
 
 ## Controls & 3D Mechanics
 
-- **Move**: `WASD` / Arrow keys / virtual joystick.
-- **Brawl / Grab & Throw (`F` / Left-Click / Đập-Ném button)**:
-  - **Melee Shove / Slap**: Staggers nearby pursuers (`0.95s`) with knockback. Knocking a pursuer into a VIP glass table shatters it (`+5,000,000Đ` damage bill, `2.5s` stun, opens a walkable shortcut).
-  - **Grab & Throw KTV Props** (with soft auto-aim & floor reticle):
+- **Move**: `WASD` / Arrow keys / touch joystick.
+- **Brawl / Throw (`F` / Left-Click / Đập-Xô button)**:
+  - **Melee Shove / Slap**: Directional forward shove (`hasLineOfSight3D` required; blocked by walls and closed doors) staggers nearby pursuers (`0.95s`) with knockback, followed by `1.8s` of post-recovery poise immunity (`KHÁNG ĐẨY!`) so repeated input cannot stunlock indefinitely. Knocking a pursuer into a VIP glass table shatters it (`+5,000,000Đ` damage bill, `2.5s` stun, opens a walkable shortcut). Never hijacked by nearby ground props.
+  - **Pushable Service Trolleys**: Parked 2-tier brass KTV service trolleys on Tầng 3 and Tầng 2 can be launched down the corridor with `E` (`Đẩy xe phục vụ`) or `F` to bowl over pursuers (`2.4s` stun) and smash glass tables.
+  - **Throw Held KTV Props** (picked up via `E`, thrown via `F` / Left-Click with soft auto-aim & floor reticle):
     - **Xô đá bia** (`1.2M Đ`): `2.2s` stun + `6s` slippery ice-water puddle.
     - **Đĩa trái cây** (`2.0M Đ`): `2.0s` stun + `6s` slippery puddle.
     - **Bình Shisha** (`3.5M Đ`): `1.8s` stun + `5.2s` 3D smoke cloud blocking pursuer sight & Guard flashlight.
@@ -22,9 +46,10 @@ Phúc, Gà and Bon have 47,000đ between them and an 18,680,000đ–48,680,000đ
   - **Friendly NPC (Đào) Reactions**: Hitting/throwing at friendly NPCs forfeits their assist, adds `+1,000,000Đ` to the damage bill, and makes them panic-run (bumping and stalling pursuers). Hitting **My Livestream** enrages the Manager; hitting **Nhi Xe Đẩy** launches a runaway service trolley that bowls over pursuers (`2.4s` stun).
   - **Destructible & Interactive Environment**: Smash VIP glass tables (`+5M Đ`), strike **Tủ cầu dao điện** (1/floor, `+3M Đ`) to trigger a `6s` floor blackout, or smash **Dàn loa KTV** (1/floor, `+8M Đ`) for a `4.2m` mic-feedback stun wave (`2.2s`).
   - **Dynamic Damage Bill**: All broken props, tables, devices and NPC mishaps accumulate into `damageBill`, displayed live on the HUD and totaled on the exported thermal receipt PNG.
-- **Vault (`Shift` / `V` / Nhảy button)**: When adjacent to a low obstacle (`sofa`, `table`, `rope`, height ≤ 0.9m), leap over it in a 0.42s parabolic arc with a brief speed boost. Pursuers must route around.
-- **Slam Door / Interact (`E` / Context button)**:
+- **Vault (`Shift` / `V` / Nhảy button)**: When adjacent to a low obstacle (`sofa`, `table`, `rope`, height ≤ 0.9m), leap over it in a 0.42s arc with a brief speed boost. Pursuers must route around.
+- **Slam Door / Pick Up / Interact (`E` / Context button)**:
   - Near an open hinged 3D door: **slam it shut** (`slammed`), knocking back adjacent pursuers and locking the door for **2.2 seconds** while pursuers rattle it open.
+  - Near a ground prop: **pick it up** (`Nhặt ... · E`). When both a door and a ground prop are within range, `E` selects the closer target.
   - Near an NPC: trigger their KTV assist.
 - **Signature Skill (`Space` / Chiêu button)**:
   - **Phúc** (*Đại gia tốc độ*): 4s of +80% speed and capture protection.
@@ -35,9 +60,9 @@ Phúc, Gà and Bon have 47,000đ between them and an 18,680,000đ–48,680,000đ
 ## Pursuers & Survival
 
 - **One-Slipper Rescue**: First capture drops one *dép tổ ong*, stuns nearby pursuers for 1.5s, and grants 2.5s of protection. Second capture or timeout ends the run.
-- **Quản lý (Manager)**: Active immediately on Tầng 3; triggers a brief straight-corridor lunge (`1.22×`).
-- **Bảo vệ (Guard)**: Activates at 60s remaining on Tầng 2 with a 3D flashlight cone that triggers a whistle alert (`spot`) if it catches you un-disguised.
-- **Kế toán trưởng (Accountant)**: Activates at 30s remaining on Tầng 1 and drops a 3.2s curling receipt tripwire (`-35%` speed if stepped on).
+- **Quản lý (Manager)**: Active immediately on Tầng 3, investigates VIP 303 and transitions across `routine`, `investigate`, `pursuit`, `search` (on losing sight around corners/closed doors) and `recovery`; triggers a brief straight-corridor lunge (`1.22×`).
+- **Bảo vệ (Guard)**: Activates immediately upon reaching Tầng 2 (or at 60s remaining on slow runs) with a 3D flashlight cone that triggers a whistle alert (`spot`) if it catches you un-disguised.
+- **Kế toán trưởng (Accountant)**: Activates immediately upon reaching Tầng 1 (or at 30s remaining on slow runs) and drops a 3.2s curling receipt tripwire (`-35%` speed if stepped on). Time pressure escalates pursuer speed (`+6%` below 50s, `+12%` below 25s).
 
 ## Scoring & Daily Run
 

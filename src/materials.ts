@@ -8,6 +8,9 @@ export interface ClubMaterials {
   wall: THREE.MeshStandardMaterial;
   wallCutaway: THREE.MeshStandardMaterial;
   brass: THREE.MeshStandardMaterial;
+  wornBrass: THREE.MeshStandardMaterial;
+  acousticBurgundy: THREE.MeshPhysicalMaterial;
+  ceilingMatte: THREE.MeshStandardMaterial;
   velvet: THREE.MeshPhysicalMaterial;
   glass: THREE.MeshPhysicalMaterial;
   doorWood: THREE.MeshStandardMaterial;
@@ -17,6 +20,7 @@ export interface ClubMaterials {
   neonAccent: THREE.MeshStandardMaterial;
   neonExit: THREE.MeshStandardMaterial;
   ropeVelvet: THREE.MeshStandardMaterial;
+  graphic: (width: number, height: number, draw: (g: CanvasRenderingContext2D) => void) => THREE.MeshBasicMaterial;
   dispose: () => void;
 }
 
@@ -179,6 +183,43 @@ export function createClubMaterials(map: number): ClubMaterials {
   );
   textures.push(wallPanelBump);
 
+  // Worn brushed brass roughness map (fine grain + subtle patina near edges)
+  const brassRoughTex = makeBumpTexture(
+    128,
+    (g, s) => {
+      g.fillStyle = "#5c5c5c";
+      g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 2) {
+        const v = 74 + ((y * 29) % 44);
+        g.fillStyle = `rgb(${v},${v},${v})`;
+        g.fillRect(0, y, s, 1);
+      }
+      for (let i = 0; i < 16; i++) {
+        g.fillStyle = "rgba(155,155,155,0.22)";
+        g.fillRect((i * 37) % s, (i * 19) % s, 26, 6);
+      }
+    },
+    2,
+  );
+  textures.push(brassRoughTex);
+
+  // Ribbed acoustic fabric bump for VIP burgundy sound panels
+  const acousticBump = makeBumpTexture(
+    128,
+    (g, s) => {
+      g.fillStyle = "#7a7a7a";
+      g.fillRect(0, 0, s, s);
+      for (let x = 0; x < s; x += 8) {
+        g.fillStyle = "#a8a8a8";
+        g.fillRect(x, 0, 3, s);
+        g.fillStyle = "#484848";
+        g.fillRect(x + 4, 0, 2, s);
+      }
+    },
+    3,
+  );
+  textures.push(acousticBump);
+
   const track = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     return m;
@@ -239,6 +280,37 @@ export function createClubMaterials(map: number): ClubMaterials {
         color: 0xe3be6b,
         roughness: 0.24,
         metalness: 0.88,
+      }),
+    ),
+    wornBrass: track(
+      new THREE.MeshStandardMaterial({
+        color: 0xc9a358,
+        roughnessMap: brassRoughTex,
+        bumpMap: brassRoughTex,
+        bumpScale: 0.012,
+        roughness: 0.42,
+        metalness: 0.84,
+      }),
+    ),
+    acousticBurgundy: track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x581428,
+        bumpMap: acousticBump,
+        bumpScale: 0.035,
+        roughness: 0.86,
+        metalness: 0.02,
+        sheen: 0.55,
+        sheenRoughness: 0.72,
+        sheenColor: new THREE.Color(0xc9627e),
+      }),
+    ),
+    ceilingMatte: track(
+      new THREE.MeshStandardMaterial({
+        color: 0x16111c,
+        bumpMap: acousticBump,
+        bumpScale: 0.015,
+        roughness: 0.94,
+        metalness: 0.02,
       }),
     ),
     velvet: track(
@@ -313,6 +385,17 @@ export function createClubMaterials(map: number): ClubMaterials {
         metalness: 0.05,
       }),
     ),
+    graphic(width, height, draw) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      draw(canvas.getContext("2d")!);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 4;
+      textures.push(texture);
+      return track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
+    },
     dispose() {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());

@@ -2,12 +2,32 @@
 
 Phiên bản 3D Diorama góc nhìn nghiêng 45° theo phong cách **Realistic PBR** của *KTV Đại Đào Thoát* — chạy trốn qua tòa nhà karaoke **3 tầng** với sàn đá hoa cương phản chiếu neon, nhảy vượt ghế sofa/bàn kính (**Vaulting**), đóng sập cửa phòng VIP chặn rượt đuổi (**Interactive 3D Doors**), đèn pin đổ bóng thật và hóa đơn trốn thoát PNG.
 
+## Tiếp tục phát triển
+
+**For any AI agent** — Read [AGENTS.md](AGENTS.md#resume-a-development-window) and [the live handoff](docs/TRACKER.md#resume-here). Run `npm run resume` to see the current window, acceptance criteria and next action. No previous chat or installed dependencies are needed.
+
+Dự án dùng **Three.js** và chia công việc thành 20 phiên, mỗi phiên tối đa 5 giờ. Bốn phiên dự phòng dành cho các vấn đề phát sinh. Mở đúng thư mục chứa thay đổi mới nhất. Nếu chuyển máy, cần mang theo cả các tệp chưa đưa vào Git.
+
+```sh
+git status -sb
+npm run resume
+```
+
+Lệnh này chỉ đọc thông tin. Nếu không có terminal, xem [bảng bàn giao](docs/TRACKER.md#resume-here) và mục nghiệm thu tương ứng. Để tiếp tục trong cuộc trò chuyện mới, gửi yêu cầu sau.
+
+> Đọc AGENTS.md và docs/TRACKER.md. Tiếp tục phiên hiện tại từ bước chưa hoàn thành, kiểm thử và cập nhật bàn giao trước khi dừng. Giữ nguyên các thay đổi khác, không đẩy mã hay triển khai.
+
 ## Cách chơi
 
+Trên máy tính, bật **Góc nhìn thứ nhất** ở góc trên bên phải rồi chọn **Bắt đầu với chuột**. Di chuột để nhìn quanh, dùng W/S để tiến lùi và A/D để đi ngang. Mũi tên xanh phía dưới chỉ hướng đi. Nhấn Esc để tạm dừng và thả chuột. Chọn **Chạy tiếp** để khóa chuột lại hoặc **Chơi tiếp ở góc nhìn 45°** để giữ nguyên lượt chơi nếu trình duyệt từ chối khóa chuột.
+
+Trên màn hình cảm ứng, bật **Góc nhìn thứ nhất** rồi chạm **Bắt đầu**. Dùng cần bên trái để di chuyển, vuốt bên phải để nhìn quanh và chạm các nút hành động. Có thể chỉnh **Độ nhạy** và **Giảm chuyển động** trong phần trợ giúp hoặc khi tạm dừng. Góc nhìn 45° vẫn là mặc định khi về phòng VIP.
+
 - **Di chuyển**: `WASD` / Phím mũi tên (hoặc cần ảo trên điện thoại).
+- **Đập / Xô / Ném**: `F` hoặc chuột trái. Nếu đang cầm đồ thì ném; còn lại là đẩy lùi theo hướng nhìn (bị tường và cửa đóng chặn, không nhặt nhầm xô bia).
 - **Nhảy vượt vật cản (Vault)**: `Shift` hoặc `V` (hoặc nút **Nhảy** khi sát sofa, bàn kính, dây nhung).
 - **Tung chiêu đại gia**: `Space` (đạt chuỗi nhặt đồ `×2` sẽ sạc lại chiêu 1 lần!).
-- **Đóng sập cửa / Tương tác NPC**: `E` (đóng sập cửa bản lề sau lưng để chặn kẻ truy đuổi `2,2s`, hoặc nhờ chị em KTV hỗ trợ).
+- **Tương tác / Sập cửa / Nhặt đồ / Đẩy xe phục vụ**: `E` (đóng sập cửa bản lề chặn truy đuổi `2,2s`, nhặt đồ gần nhất, đẩy xe phục vụ ủi kẻ truy đuổi, hoặc nhờ chị em KTV hỗ trợ).
 - **Tạm dừng**: `Esc`.
 
 ## Phát triển
@@ -16,12 +36,12 @@ Yêu cầu Node.js 24+.
 
 ```sh
 npm ci
-npm run dev
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 - `npm test` — chạy toàn bộ kiểm thử mô phỏng 3D đa tầng (`sim3d.test.ts`).
 - `npm run build` — kiểm tra TypeScript, dựng bản phát hành và chạy `audit.mjs`.
-- `npx playwright test browser3d.spec.ts` — kiểm thử WebGL trên Google Chrome (khi dev server chạy ở cổng 5173).
+- `KTV3D_URL=http://127.0.0.1:5173/ npx playwright test browser3d.spec.ts` — kiểm thử WebGL trên Google Chrome (khi dev server chạy ở cổng 5173).
 
 ## Tài liệu dự án
 

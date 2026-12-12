@@ -2,6 +2,7 @@ import {
   cellKey,
   GRID_D,
   GRID_W,
+  STAIR_ROW_SHIFT,
   type Level3D,
   type StairLink,
 } from "./level3d";
@@ -92,10 +93,10 @@ export function findPath3D(
   const stairMap = new Map<string, { target: Node3D; cost: number }[]>();
   const linkStair = (st: StairLink) => {
     const kFrom = cellKey(st.fromFloor, st.x, st.z);
-    const kTo = cellKey(st.toFloor, st.x, st.z + 2);
+    const kTo = cellKey(st.toFloor, st.x, st.landingZ);
     const listA = stairMap.get(kFrom) ?? [];
     listA.push({
-      target: { floor: st.toFloor, x: st.x, z: st.z + 2 },
+      target: { floor: st.toFloor, x: st.x, z: st.landingZ },
       cost: st.isEscalator && st.escalatorDir === 1 ? 4 : 2,
     });
     stairMap.set(kFrom, listA);
@@ -115,10 +116,13 @@ export function findPath3D(
   const gScore = new Map<string, number>([[startKey, 0]]);
   const cameFrom = new Map<string, { key: string; node: Node3D }>();
 
+  // Unfold the floors so each stair entry and its landing share a row.
+  // A link costs at least two steps in either direction.
+  const row = (n: Node3D) => n.z + n.floor * STAIR_ROW_SHIFT;
   const heuristic = (n: Node3D) =>
     Math.abs(n.x - goalNode.x) +
-    Math.abs(n.z - goalNode.z) +
-    Math.abs(n.floor - goalNode.floor) * 14;
+    Math.abs(row(n) - row(goalNode)) +
+    Math.abs(n.floor - goalNode.floor) * 2;
 
   const dirs = [
     [1, 0],

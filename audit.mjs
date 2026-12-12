@@ -20,7 +20,7 @@ const allowed =
   /^(?:\.gitignore|\.github\/workflows\/pages\.yml|(?:src\/[\w-]+|vite\.config)\.ts|src\/style\.css|index\.html|package(?:-lock)?\.json|tsconfig\.json|audit\.mjs|sim3d\.test\.ts|browser3d\.spec\.ts|public\/models\/[\w-]+\.glb)$/;
 
 for (const path of files) {
-  if (!allowed.test(path) && !documentation.has(path)) {
+  if (path !== "resume.mjs" && !allowed.test(path) && !documentation.has(path)) {
     throw Error("Review tracked file " + path);
   }
   if (!path.endsWith(".glb")) {

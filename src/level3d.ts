@@ -1,5 +1,14 @@
+// Metric blockout shared by collision, rendering and the receipt stand.
+export const VIP_ROOM = {
+  left: 6, right: 14, doorX: 10, doorZ: 16, ceiling: 3,
+  billX: 8, billZ: 19, tableHeight: 0.62,
+} as const;
 export const GRID_W = 20;
 export const GRID_D = 24;
+// Each descent moves to the far end of the next floor at the same x.
+const STAIR_ENTRY_Z = 3;
+const STAIR_LANDING_Z = GRID_D - 3;
+export const STAIR_ROW_SHIFT = STAIR_LANDING_Z - STAIR_ENTRY_Z;
 export const FLOOR_HEIGHT = 4.2;
 export const FLOORS = 3; // 2 = Tầng 3 (VIP), 1 = Tầng 2 (Karaoke & Bar), 0 = Tầng 1 (Sảnh & EXIT)
 
@@ -45,8 +54,8 @@ export interface StairLink {
   fromFloor: number;
   toFloor: number;
   x: number;
-  z: number; // entry cell on fromFloor (descending goes z -> z - length)
-  length: number; // cells along -z
+  z: number; // entry on fromFloor
+  landingZ: number; // same x on toFloor
   isEscalator: boolean;
   escalatorDir: 1 | -1; // -1 = goes down (helps player), 1 = goes up (slows descending player)
 }
@@ -172,16 +181,26 @@ export function buildLevel3D(map: number): Level3D {
   };
 
   // --- FLOOR 2 (Tầng 3: VIP Suites) ---
-  const f2DoorA = [5, 14][m % 2];
+  const vip = VIP_ROOM;
   const f2DoorB = [15, 4][m % 2];
-  buildDivider(2, 16, [f2DoorA, 10], 17);
+  buildDivider(2, vip.doorZ, [m === 1 ? 3 : 5, vip.doorX], 17);
+  for (const x of [vip.left, vip.right]) {
+    for (let z = vip.doorZ + 1; z < GRID_D - 1; z++)
+      addObs(2, x, z, 1, 1, vip.ceiling, "wall");
+  }
+  // Two clear rows form the corridor. Leave a central opening and side routes.
+  for (let x = 5; x <= 15; x++) {
+    if (x !== 9 && x !== 10) addObs(2, x, 13, 1, 1, vip.ceiling, "wall");
+  }
   buildDivider(2, 9, [f2DoorB, 9], 3);
   // Vaultable luxury VIP sofas & low glass tables
   addObs(2, 3, 19, 3, 1, 0.78, "sofa", true);
-  addObs(2, 13, 19, 3, 1, 0.78, "sofa", true);
-  addObs(2, 7, 13, 3, 1, 0.62, "table", true);
+  addObs(2, 11, 19, 3, 1, 0.78, "sofa", true);
+
   addObs(2, 12, 12, 3, 1, 0.78, "sofa", true);
   addObs(2, 5, 6, 3, 1, 0.62, "table", true);
+  addObs(2, 6, 11, 3, 1, 0.62, "table", true);
+  addObs(2, vip.billX, vip.billZ, 2, 1, vip.tableHeight, "table", true);
   addObs(2, 14, 6, 2, 1, 0.78, "sofa", true);
 
   // --- FLOOR 1 (Tầng 2: Karaoke & Central Bar) ---
@@ -223,8 +242,8 @@ export function buildLevel3D(map: number): Level3D {
       fromFloor: 2,
       toFloor: 1,
       x: stairX2,
-      z: 3,
-      length: 2,
+      z: STAIR_ENTRY_Z,
+      landingZ: STAIR_LANDING_Z,
       isEscalator: false,
       escalatorDir: -1,
     },
@@ -233,8 +252,8 @@ export function buildLevel3D(map: number): Level3D {
       fromFloor: 2,
       toFloor: 1,
       x: escX2,
-      z: 3,
-      length: 2,
+      z: STAIR_ENTRY_Z,
+      landingZ: STAIR_LANDING_Z,
       isEscalator: true,
       escalatorDir: 1, // Up-escalator: descending slows you unless you take the stairs!
     },
@@ -243,8 +262,8 @@ export function buildLevel3D(map: number): Level3D {
       fromFloor: 1,
       toFloor: 0,
       x: stairX1,
-      z: 3,
-      length: 2,
+      z: STAIR_ENTRY_Z,
+      landingZ: STAIR_LANDING_Z,
       isEscalator: false,
       escalatorDir: -1,
     },
@@ -253,21 +272,18 @@ export function buildLevel3D(map: number): Level3D {
       fromFloor: 1,
       toFloor: 0,
       x: escX1,
-      z: 3,
-      length: 2,
+      z: STAIR_ENTRY_Z,
+      landingZ: STAIR_LANDING_Z,
       isEscalator: true,
       escalatorDir: -1, // Down-escalator: speeds you up!
     },
   ];
 
-  // Ensure stair landing cells are clear on both floors
+  // Reject blocked links instead of punching invisible holes in collision geometry.
   for (const st of stairs) {
-    for (const f of [st.fromFloor, st.toFloor]) {
-      for (const dz of [-1, 0, 1]) {
-        const k = cellKey(f, st.x, st.z + dz);
-        const existing = cells.get(k);
-        if (existing && existing.kind !== "wall") cells.delete(k);
-      }
+    if (cells.has(cellKey(st.fromFloor, st.x, st.z)) ||
+        cells.has(cellKey(st.toFloor, st.x, st.landingZ))) {
+      throw new Error(`Blocked stair endpoint: ${st.id}`);
     }
   }
 

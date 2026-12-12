@@ -1,9 +1,11 @@
 import * as THREE from "three";
+import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import {
   FLOOR_HEIGHT,
+  VIP_ROOM,
   FLOORS,
   GRID_D,
   GRID_W,
@@ -22,7 +24,7 @@ import {
   type AnimState,
   type CharacterRig,
 } from "./assets";
-import type { Actor3D, Prop3D, Round3D, Sim3DFX } from "./sim3d";
+import { clubBills, type Actor3D, type Prop3D, type Round3D, type Sim3DFX } from "./sim3d";
 
 interface WallEntry {
   mesh: THREE.Mesh;
@@ -58,7 +60,13 @@ export class ClubRenderer3D {
 
   private worldGroup = new THREE.Group();
   private floorGroups: THREE.Group[] = [];
+  private vipFixtures = new THREE.Group();
+  private floor2Fixtures = new THREE.Group();
+  private floor1Fixtures = new THREE.Group();
+  private vipBox = new THREE.BoxGeometry();
+  private vipFace = new THREE.PlaneGeometry();
   private wallEntries: WallEntry[] = [];
+  private furnitureEntries: { group: THREE.Group; floor: number; x: number; z: number }[] = [];
   private doorPivots = new Map<string, THREE.Group>();
   private tableGroups = new Map<string, THREE.Group>();
   private deviceGroups = new Map<string, THREE.Group>();
@@ -97,6 +105,18 @@ export class ClubRenderer3D {
   private isMobile: boolean;
   private reducedMotion: boolean;
   private lobbyAngle = 0;
+  private inRound = false;
+
+  // W07 First-person forearms & hands rig mounted to camera
+  private fpHandsRoot = new THREE.Group();
+  private fpRightPivot = new THREE.Group();
+  private fpLeftPivot = new THREE.Group();
+  private fpMixers: THREE.AnimationMixer[] = [];
+  private fpActions: Map<string, THREE.AnimationAction>[] = [];
+  private fpCurrentClip = "";
+  private fpTargetPos = new THREE.Vector3();
+  fpHandState: "idle" | "reach" | "door" | "vault" | "shove" = "idle";
+  fpHandsLoaded = false;
 
   constructor(container: HTMLElement) {
     this.isMobile = window.innerWidth < 768;
@@ -142,6 +162,183 @@ export class ClubRenderer3D {
 
     this.setupLights();
     this.scene.add(this.worldGroup);
+    this.scene.add(this.camera);
+    this.initFPHands();
+  }
+
+  private initFPHands() {
+    this.fpHandsRoot.name = "fpHands";
+    this.fpHandsRoot.visible = false;
+    this.fpRightPivot.name = "fpRightHand";
+    this.fpLeftPivot.name = "fpLeftHand";
+
+    // Lightweight procedural fallback forearms in case fp-hand.glb is unavailable
+    const makeFallback = (side: 1 | -1) => {
+      const fb = new THREE.Group();
+      fb.name = "fallback";
+      const sleeve = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.038, 0.18, 6, 10),
+        new THREE.MeshStandardMaterial({ color: 0x1b1726, roughness: 0.72 }),
+      );
+      sleeve.rotation.x = Math.PI / 2;
+      sleeve.position.set(0, 0, 0.14);
+      const palm = new THREE.Mesh(
+        new THREE.BoxGeometry(0.075, 0.032, 0.11),
+        new THREE.MeshStandardMaterial({ color: 0xd9a07c, roughness: 0.55 }),
+      );
+      palm.position.set(0, 0, -0.05);
+      fb.add(sleeve, palm);
+      fb.scale.x = side;
+      return fb;
+    };
+    const rightFb = makeFallback(1);
+    const leftFb = makeFallback(-1);
+    this.fpRightPivot.add(rightFb);
+    this.fpLeftPivot.add(leftFb);
+    this.fpHandsRoot.add(this.fpRightPivot, this.fpLeftPivot);
+    this.camera.add(this.fpHandsRoot);
+    this.resetFPHands();
+
+    void assetRegistry.loadMetricAsset("fp-hand").then((gltf) => {
+      if (!gltf) return;
+      const attach = (pivot: THREE.Group, fallback: THREE.Group, mirrorX: number) => {
+        const clone = SkeletonUtils.clone(gltf.scene) as THREE.Group;
+        clone.name = "glb:fp-hand";
+        clone.scale.set(mirrorX, 1, 1);
+        clone.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) {
+            o.castShadow = false;
+            o.receiveShadow = true;
+            o.frustumCulled = false;
+          }
+        });
+        const mixer = new THREE.AnimationMixer(clone);
+        const actions = new Map<string, THREE.AnimationAction>();
+        for (const clip of gltf.animations ?? []) {
+          const act = mixer.clipAction(clip);
+          if (clip.name !== "Idle") {
+            act.setLoop(THREE.LoopOnce, 1);
+            act.clampWhenFinished = true;
+          }
+          actions.set(clip.name, act);
+        }
+        actions.get("Idle")?.reset().play();
+        fallback.visible = false;
+        pivot.add(clone);
+        this.fpMixers.push(mixer);
+        this.fpActions.push(actions);
+      };
+      attach(this.fpRightPivot, rightFb, 1);
+      attach(this.fpLeftPivot, leftFb, -1);
+      this.fpCurrentClip = "Idle";
+      this.fpHandsLoaded = true;
+    });
+  }
+
+  private resetFPHands() {
+    this.fpHandState = "idle";
+    this.fpRightPivot.position.set(0.25, -0.24, -0.35);
+    this.fpRightPivot.rotation.set(0.1, -0.18, 0.08);
+    this.fpLeftPivot.position.set(-0.25, -0.27, -0.33);
+    this.fpLeftPivot.rotation.set(0.08, 0.18, -0.08);
+    this.playFPClip("Idle", true);
+  }
+
+  private playFPClip(clipName: string, immediate = false) {
+    if (this.fpCurrentClip === clipName && !immediate) return;
+    for (const actions of this.fpActions) {
+      const next = actions.get(clipName) ?? actions.get("Idle");
+      const prev = this.fpCurrentClip ? actions.get(this.fpCurrentClip) : undefined;
+      if (next && (next !== prev || immediate)) {
+        if (!immediate) prev?.fadeOut(0.1);
+        else prev?.stop();
+        next.reset();
+        if (!immediate) next.fadeIn(0.1);
+        next.play();
+      }
+    }
+    this.fpCurrentClip = clipName;
+  }
+
+  private updateFPHands(round: Round3D, dt: number) {
+    this.fpHandsRoot.visible = this.firstPerson && this.inRound;
+    if (!this.fpHandsRoot.visible) return;
+
+    const t = round.t;
+    const p = round.p;
+    const rm = this.reducedMotion;
+    const bob = p.moving && !rm ? Math.sin(t * 10.5) * 0.014 : 0;
+    const sway = !rm ? Math.sin(t * 2.4) * 0.006 : 0;
+
+    // Default idle targets
+    let rx = 0.25, ry = -0.24 + bob + sway, rz = -0.35;
+    let rrx = 0.10, rry = -0.18, rrz = 0.08;
+    let lx = -0.25, ly = -0.27 - bob + sway, lz = -0.33;
+    let lrx = 0.08, lry = 0.18, lrz = -0.08;
+    let state: typeof this.fpHandState = "idle";
+    let clip = "Idle";
+
+    if (round.vaultEnd > t) {
+      // Both hands plant onto the table/sofa edge during the vault arc
+      state = "vault";
+      clip = "Grab";
+      const prog = THREE.MathUtils.clamp((t - round.vaultStart) / Math.max(0.01, round.vaultEnd - round.vaultStart), 0, 1);
+      const brace = Math.sin(prog * Math.PI);
+      rx = 0.18; ry = -0.18 - brace * 0.05; rz = -0.38 - brace * 0.18;
+      rrx = -0.34 * brace; rry = -0.12; rrz = 0.04;
+      lx = -0.18; ly = -0.18 - brace * 0.05; lz = -0.38 - brace * 0.18;
+      lrx = -0.34 * brace; lry = 0.12; lrz = -0.04;
+    } else if (round.doorAnimUntil > t) {
+      // Right hand grips and pulls the brass door lever handle
+      state = "door";
+      clip = "Grab";
+      const prog = THREE.MathUtils.clamp(1 - (round.doorAnimUntil - t) / 0.34, 0, 1);
+      const reach = Math.sin(prog * Math.PI);
+      rx = 0.11 + prog * 0.12; ry = -0.14; rz = -0.40 - reach * 0.17;
+      rrx = 0.14; rry = -0.32 + prog * 0.25; rrz = -0.12;
+    } else if (round.meleeAnimUntil > t) {
+      // Right hand shoves forward decisively
+      state = "shove";
+      clip = "Reach";
+      const prog = THREE.MathUtils.clamp(1 - (round.meleeAnimUntil - t) / 0.24, 0, 1);
+      const thrust = Math.sin(prog * Math.PI);
+      rx = 0.15 - thrust * 0.05; ry = -0.16 + thrust * 0.04; rz = -0.36 - thrust * 0.22;
+      rrx = 0.28 * thrust; rry = -0.22; rrz = 0.06;
+    } else if (round.heldProp) {
+      // Right hand holds the prop ready to throw
+      state = "reach";
+      clip = "Grab";
+      rx = 0.22; ry = -0.19 + bob; rz = -0.43;
+      rrx = 0.16; rry = -0.22; rrz = 0.05;
+    } else if (round.nearDoor || round.nearProp || round.nearVault || round.nearTrolley) {
+      // Contextual reach toward handle, prop or vaultable edge
+      state = "reach";
+      clip = "Reach";
+      rx = 0.17; ry = -0.16 + sway; rz = -0.48;
+      rrx = 0.22; rry = -0.26; rrz = 0.02;
+      if (round.nearVault) {
+        lx = -0.19; ly = -0.20 + sway; lz = -0.44;
+        lrx = 0.14; lry = 0.22; lrz = -0.02;
+      }
+    }
+
+    this.fpHandState = state;
+    this.playFPClip(clip);
+
+    const k = dt <= 0 ? 1 : 1 - Math.exp(-16 * dt);
+    this.fpRightPivot.position.lerp(this.fpTargetPos.set(rx, ry, rz), k);
+    this.fpRightPivot.rotation.set(
+      THREE.MathUtils.lerp(this.fpRightPivot.rotation.x, rrx, k),
+      THREE.MathUtils.lerp(this.fpRightPivot.rotation.y, rry, k),
+      THREE.MathUtils.lerp(this.fpRightPivot.rotation.z, rrz, k),
+    );
+    this.fpLeftPivot.position.lerp(this.fpTargetPos.set(lx, ly, lz), k);
+    this.fpLeftPivot.rotation.set(
+      THREE.MathUtils.lerp(this.fpLeftPivot.rotation.x, lrx, k),
+      THREE.MathUtils.lerp(this.fpLeftPivot.rotation.y, lry, k),
+      THREE.MathUtils.lerp(this.fpLeftPivot.rotation.z, lrz, k),
+    );
+    for (const mixer of this.fpMixers) mixer.update(rm ? 0 : dt);
   }
 
   private setupLights() {
@@ -181,13 +378,15 @@ export class ClubRenderer3D {
     const w = window.innerWidth,
       h = window.innerHeight;
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.updateProjection();
     this.renderer.setSize(w, h);
     this.composer?.setSize(w, h);
   }
 
   /** Build a lively 3D VIP room backdrop for the lobby screen */
   mountLobby(map: number) {
+    this.inRound = false;
+    this.fpHandsRoot.visible = false;
     this.clearWorld();
     this.mats = createClubMaterials(map);
     const m = this.mats;
@@ -238,7 +437,7 @@ export class ClubRenderer3D {
   }
 
   renderLobby(dt: number) {
-    this.lobbyAngle += dt * 0.22;
+    if (!this.reducedMotion) this.lobbyAngle += dt * 0.22;
     for (let i = 0; i < this.lobbyRigs.length; i++) {
       updateRigAnimation(this.lobbyRigs[i], "Idle", dt, false, this.lobbyAngle, i, this.reducedMotion);
     }
@@ -250,11 +449,53 @@ export class ClubRenderer3D {
   }
 
   private clearWorld() {
+    const sharedGeos = new Set<THREE.BufferGeometry>([
+      this.vipBox,
+      this.vipFace,
+      this.particleGeo,
+      this.waveGeo,
+      this.ceiling.geometry,
+    ]);
+    // Collect GLB subtrees whose geometries/materials are shared with AssetRegistry cache
+    const glbNodes = new Set<THREE.Object3D>();
+    this.worldGroup.traverse((o) => {
+      if (o.name.startsWith("glb:")) {
+        o.traverse((child) => glbNodes.add(child));
+      }
+    });
+    for (const rig of [...this.actorRigs.values(), ...this.lobbyRigs]) {
+      if (rig.glbLoaded) {
+        for (const ch of rig.body.children) {
+          if (ch !== rig.fallbackGroup && ch !== rig.apron) {
+            ch.traverse((child) => glbNodes.add(child));
+          }
+        }
+      }
+    }
+    this.worldGroup.traverse((o) => {
+      // Dispose cloned SkinnedMesh bone DataTextures (never shared with GLB template cache)
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
+        (o as THREE.SkinnedMesh).skeleton?.dispose();
+      }
+      if (glbNodes.has(o) || !(o as THREE.Mesh).isMesh) return;
+      const mesh = o as THREE.Mesh;
+      if (mesh.geometry && !sharedGeos.has(mesh.geometry)) {
+        mesh.geometry.dispose();
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        if (mat) mat.dispose();
+      }
+    });
     while (this.worldGroup.children.length) {
       this.worldGroup.remove(this.worldGroup.children[0]);
     }
+    this.vipFixtures.clear();
+    this.floor2Fixtures.clear();
+    this.floor1Fixtures.clear();
     this.floorGroups = [];
     this.wallEntries = [];
+    this.furnitureEntries = [];
     this.doorPivots.clear();
     this.tableGroups.clear();
     this.deviceGroups.clear();
@@ -274,9 +515,15 @@ export class ClubRenderer3D {
   }
 
   mountRound(round: Round3D) {
+    this.inRound = true;
+    this.resetFPHands();
     this.clearWorld();
     this.mats = createClubMaterials(round.map);
     const m = this.mats;
+
+    this.ceiling.material = m.ceilingMatte;
+    this.ceiling.rotation.x = Math.PI / 2;
+    this.worldGroup.add(this.ceiling);
 
     // Create 3 floor groups stacked vertically
     for (let f = 0; f < FLOORS; f++) {
@@ -355,28 +602,43 @@ export class ClubRenderer3D {
         mesh.castShadow = true;
         fg.add(mesh);
       } else if (o.kind === "sofa") {
+        const sg = new THREE.Group();
+        sg.position.set(cx, 0, cz);
+        if (o.floor === 2 && o.x === 11 && o.z === 19) sg.name = "vipBooth";
+        const fallback = new THREE.Group();
+        fallback.name = "fallback";
         const base = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.08, 0.52, o.d - 0.12),
           m.velvet,
         );
-        base.position.set(cx, 0.26, cz);
+        base.position.set(0, 0.26, 0);
         base.castShadow = true;
         base.receiveShadow = true;
         const back = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.08, 0.42, 0.22),
           m.velvet,
         );
-        back.position.set(cx, 0.62, cz - 0.32);
+        back.position.set(0, 0.62, -0.32);
         back.castShadow = true;
         // Subtle brass highlight strip signaling vaultability
         const trim = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.12, 0.05, 0.05),
           m.brass,
         );
-        trim.position.set(cx, 0.84, cz - 0.32);
-        fg.add(base, back, trim);
+        trim.position.set(0, 0.84, -0.32);
+        fallback.add(base, back, trim);
+        sg.add(fallback);
+        fg.add(sg);
+        this.furnitureEntries.push({ group: sg, floor: o.floor, x: cx, z: cz });
+        void assetRegistry.attachMetricModel(sg, "vip-booth", fallback, {
+          scaleX: o.w / 3,
+        });
       } else if (o.kind === "table") {
         const tg = new THREE.Group();
+        if (o.floor === 2 && o.x === VIP_ROOM.billX && o.z === VIP_ROOM.billZ)
+          tg.name = "vipBillTable";
+        const fallback = new THREE.Group();
+        fallback.name = "fallback";
         const top = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.12, 0.08, o.d - 0.14),
           m.glass,
@@ -388,9 +650,17 @@ export class ClubRenderer3D {
         );
         leg.position.set(cx, 0.27, cz);
         leg.castShadow = true;
-        tg.add(top, leg);
+        fallback.add(top, leg);
+        const modelAnchor = new THREE.Group();
+        modelAnchor.name = "modelAnchor";
+        modelAnchor.position.set(cx, 0, cz);
+        tg.add(fallback, modelAnchor);
         fg.add(tg);
         this.tableGroups.set(o.id, tg);
+        this.furnitureEntries.push({ group: tg, floor: o.floor, x: cx, z: cz });
+        void assetRegistry.attachMetricModel(modelAnchor, "vip-table", fallback, {
+          scaleX: o.w / 2,
+        });
       } else if (o.kind === "bar") {
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.05, o.height, o.d - 0.05),
@@ -430,6 +700,10 @@ export class ClubRenderer3D {
         fg.add(rope);
       }
     }
+
+    this.buildVIP(this.floorGroups[2], m, clubBills[round.map], round);
+    this.buildFloor2Bar(this.floorGroups[1], m, round);
+    this.buildFloor1Lobby(this.floorGroups[0], m);
 
     // Hinged 3D Doors
     for (const d of round.level.doors) {
@@ -497,7 +771,7 @@ export class ClubRenderer3D {
     this.aimReticle.visible = false;
     this.worldGroup.add(this.aimReticle);
 
-    // Stairs & Escalators
+    // Stairs & Escalators (physical steps + brass handrails + directional signage)
     for (const st of round.level.stairs) {
       const fg = this.floorGroups[st.fromFloor];
       const pad = new THREE.Mesh(
@@ -507,13 +781,32 @@ export class ClubRenderer3D {
       pad.position.set(st.x, 0.07, st.z);
       fg.add(pad);
 
-      // Glowing downward chevron beacon at stair entrance
+      // Descending physical stair/escalator steps & handrails
+      for (let s = 0; s < 5; s++) {
+        const tread = new THREE.Mesh(
+          new THREE.BoxGeometry(1.36, 0.12, 0.34),
+          st.isEscalator ? m.stairMetal : m.doorWood,
+        );
+        tread.position.set(st.x, -0.18 * (s + 1), st.z - 0.55 - s * 0.32);
+        fg.add(tread);
+      }
+      for (const side of [-0.72, 0.72]) {
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.06, 0.85, 1.65),
+          st.isEscalator ? m.neonPrimary : m.wornBrass,
+        );
+        rail.position.set(st.x + side, 0.45, st.z - 0.1);
+        fg.add(rail);
+      }
+
+      // Glowing downward chevron beacon (hidden in first person via ceiling/signage)
       const sign = new THREE.Mesh(
         new THREE.ConeGeometry(0.32, 0.55, 4),
         st.isEscalator && st.escalatorDir === 1 ? m.neonAccent : m.neonExit,
       );
       sign.rotation.x = Math.PI;
       sign.position.set(st.x, 2.1, st.z);
+      sign.name = "stairBeacon";
       fg.add(sign);
     }
 
@@ -597,6 +890,389 @@ export class ClubRenderer3D {
     this.camera.lookAt(this.camLook);
   }
 
+  /** Eye-level landmarks & Vietnamese architectural signage for Tầng 3. */
+  private buildVIP(floor: THREE.Group, m: ClubMaterials, bill: number, round: Round3D) {
+    const room = VIP_ROOM;
+    const group = this.vipFixtures;
+    group.clear();
+    floor.add(group);
+    const box = (x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
+      const mesh = new THREE.Mesh(this.vipBox, mat);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      group.add(mesh);
+      return mesh;
+    };
+    const sign = (x: number, y: number, z: number, w: number, h: number, mat: THREE.Material) => {
+      const mesh = new THREE.Mesh(this.vipFace, mat);
+      mesh.scale.set(w, h, 1);
+      mesh.position.set(x, y, z);
+      group.add(mesh);
+      return mesh;
+    };
+    const warm = m.graphic(2, 2, g => {
+      g.fillStyle = "#ffd39a";
+      g.fillRect(0, 0, 2, 2);
+    });
+    // Recessed coffered ceiling, acoustic walls, worn brass and practical lights for VIP 303.
+    const faceZ = room.doorZ + 0.5;
+    const cx = room.doorX;
+    const cy = room.ceiling;
+    for (const side of [-1, 1]) {
+      const edge = cx + side * 3.33;
+      // Perimeter ceiling soffit & indirect warm cove strip
+      box(edge, cy - 0.12, 19.5, 0.34, 0.24, 6, m.doorWood);
+      box(edge - side * 0.15, cy - 0.126, 19.5, 0.055, 0.032, 5.98, warm);
+      // Baseboard & worn brass chair/floor trim
+      box(edge, 0.08, 19.5, 0.32, 0.16, 6, m.doorWood);
+      box(edge, 0.17, 19.5, 0.325, 0.016, 6, m.wornBrass);
+      // Front-wall burgundy acoustic panels & worn brass vertical inlays
+      for (let i = 0; i < 4; i++) {
+        const x = cx + side * (1.04 + i * 0.67);
+        box(x, 1.43, faceZ + 0.02, 0.64, 2.67, 0.04, m.acousticBurgundy);
+        box(x - side * 0.33, 1.43, faceZ + 0.04, 0.02, 2.67, 0.03, m.wornBrass);
+      }
+      // Side-wall burgundy acoustic panels (left x = 6.52, right x = 13.48)
+      const sideWallX = cx + side * 3.47;
+      for (let i = 0; i < 6; i++) {
+        const pz = 17.0 + i * 0.96;
+        box(sideWallX, 1.44, pz, 0.04, 2.52, 0.90, m.acousticBurgundy);
+        box(sideWallX - side * 0.015, 1.44, pz - 0.48, 0.03, 2.52, 0.022, m.wornBrass);
+      }
+      // Side-wall warm practical sconce
+      box(sideWallX - side * 0.05, 1.72, 19.4, 0.08, 0.88, 0.12, m.wornBrass);
+      box(sideWallX - side * 0.09, 1.72, 19.4, 0.02, 0.72, 0.06, warm);
+      // Door jambs, warm doorway wash & front sconces
+      box(cx + side * 0.604, 1.29, faceZ, 0.19, 2.58, 0.15, m.doorWood);
+      box(cx + side * 0.532, 1.29, faceZ + 0.08, 0.034, 2.58, 0.02, warm);
+      box(cx + side * 1.5, 1.65, faceZ + 0.07, 0.12, 1.16, 0.1, m.wornBrass);
+      box(cx + side * 1.5, 1.65, faceZ + 0.126, 0.065, 0.95, 0.02, warm);
+      // Carpet-edge worn brass floor guide strips
+      box(cx + side * 0.49, 0.018, 19.5, 0.022, 0.012, 6.2, m.wornBrass);
+    }
+    // Recessed ceiling acoustic baffles + brass downlight bezels across VIP 303
+    for (let i = 0; i < 5; i++) {
+      const bz = 17.2 + i * 1.1;
+      box(cx, cy - 0.055, bz, 6.1, 0.07, 0.12, m.doorWood);
+      box(cx, cy - 0.092, bz, 6.08, 0.012, 0.024, m.wornBrass);
+    }
+    for (const dx of [cx - 1.6, cx + 1.6]) {
+      for (const dz of [18.0, 20.6]) {
+        box(dx, cy - 0.02, dz, 0.22, 0.04, 0.22, m.wornBrass);
+        box(dx, cy - 0.042, dz, 0.12, 0.012, 0.12, warm);
+      }
+    }
+    // Doorway threshold brass strip
+    box(cx, 0.015, room.doorZ, 1.0, 0.012, 0.12, m.wornBrass);
+    box(cx, 2.78, room.doorZ, 1.4, 0.44, 1.12, m.doorWood);
+    box(cx, 2.575, faceZ + 0.08, 1.12, 0.034, 0.02, warm);
+    box(cx, 0.008, 19.5, 1, 0.016, 6, m.carpetRed);
+    sign(cx, 2.77, faceZ + 0.07, 1.17, 0.29, m.graphic(512, 128, g => {
+      g.fillStyle = "#210f17";
+      g.fillRect(0, 0, 512, 128);
+      g.fillStyle = "#ffe1a6";
+      g.textAlign = "center";
+      g.font = "bold 77px Georgia, serif";
+      g.fillText("VIP   303", 256, 90);
+    }));
+
+    // A waveform and a time bar give the wall screen scale without external media.
+    box(7.58, 1.68, 16.6, 1.66, 0.99, 0.14, m.wornBrass);
+    sign(7.58, 1.68, 16.68, 1.6, 0.92, m.graphic(512, 288, g => {
+      const gradient = g.createLinearGradient(0, 0, 512, 288);
+      gradient.addColorStop(0, "#120e25");
+      gradient.addColorStop(1, "#8d214b");
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, 512, 288);
+      g.fillStyle = "#ffe4bf";
+      g.font = "bold 21px sans-serif";
+      g.fillText("KARAOKE     /     303", 30, 44);
+      for (let i = 0; i < 75; i++) {
+        const h = 6 + 48 * (1 + Math.sin(i * 0.26)) * Math.abs(Math.cos(i * 2.14));
+        g.fillRect(31 + i * 6, 145 - h / 2, 3, h);
+      }
+      g.fillRect(30, 248, 332, 4);
+      g.font = "20px monospace";
+      g.fillText("03:03", 414, 255);
+    }));
+
+    // Centre the directional sign in the opening as seen from the VIP aisle.
+    box(9.5, 2.79, 13, 2, 0.42, 1, m.wall);
+    sign(10, 2.77, 13.51, 1.12, 0.265, m.graphic(512, 108, g => {
+      g.fillStyle = "#074139";
+      g.fillRect(0, 0, 512, 108);
+      g.fillStyle = "#caffeb";
+      g.font = "bold 53px sans-serif";
+      g.textAlign = "center";
+      g.fillText("↑  CẦU THANG", 256, 75);
+    }));
+    for (const z of [13.7, 15.3]) {
+      box(9.5, 2.975, z, 17.8, 0.04, 0.055, m.neonPrimary);
+    }
+    // Warm practical lights inside VIP 303 + karaoke screen spill + cool corridor rim light
+    const sconceDoor = new THREE.PointLight(0xffbe82, 7.5, 6.8, 1.6);
+    sconceDoor.position.set(11.1, 2.35, 17.9);
+    const sconceRear = new THREE.PointLight(0xffc992, 6.2, 6.4, 1.6);
+    sconceRear.position.set(9.4, 2.4, 20.4);
+    const screenSpill = new THREE.PointLight(0xd9548c, 5.8, 5.2, 1.6);
+    screenSpill.position.set(7.75, 1.68, 17.5);
+    const hall = new THREE.PointLight(0x72ddff, 8.5, 6.8, 1.5);
+    hall.position.set(10, 2.55, 14.3);
+    const hallDeep = new THREE.PointLight(0x5ac8ff, 6.5, 7.2, 1.5);
+    hallDeep.position.set(10, 2.5, 11.4);
+    const northGallery = new THREE.PointLight(0xffc992, 6.5, 9, 1.5);
+    northGallery.position.set(10, 2.6, 6.0);
+    const serviceGlow = new THREE.PointLight(0x4cf0c8, 5.5, 6.5, 1.5);
+    serviceGlow.position.set(17, 2.5, 15.2);
+    group.add(sconceDoor, sconceRear, screenSpill, hall, hallDeep, northGallery, serviceGlow);
+
+    // W14 Tầng 3 Vietnamese wayfinding signage & service passage landmarks (no minimap needed)
+    const makeSignPlate = (text: string, bg: string, fg: string) =>
+      m.graphic(512, 112, (g) => {
+        g.fillStyle = bg;
+        g.fillRect(0, 0, 512, 112);
+        g.strokeStyle = fg;
+        g.lineWidth = 4;
+        g.strokeRect(6, 6, 500, 100);
+        g.fillStyle = fg;
+        g.textAlign = "center";
+        g.font = "bold 46px sans-serif";
+        g.fillText(text, 256, 74, 476);
+      });
+
+    // Adjacent VIP 301 & Staff service passage doors along z = 16
+    const vip301X = round.map === 1 ? 3 : 5;
+    sign(vip301X, 2.75, 15.46, 1.12, 0.25, makeSignPlate("VIP  301", "#210f17", "#ffe1a6")).rotation.y = Math.PI;
+    sign(17, 2.75, 15.46, 1.24, 0.26, makeSignPlate("LỐI NHÂN VIÊN", "#083a34", "#9dffe4")).rotation.y = Math.PI;
+    sign(3, 2.75, 9.54, 1.24, 0.26, makeSignPlate("LỐI TẮT NV", "#083a34", "#9dffe4"));
+
+    // Dynamic junction sign at z = 9 pointing left/right to stairs & escalator
+    const stF2 = round.level.stairs.find((s) => s.fromFloor === 2 && !s.isEscalator)!;
+    const escF2 = round.level.stairs.find((s) => s.fromFloor === 2 && s.isEscalator)!;
+    const juncText = stF2.x < escF2.x ? "← CẦU THANG   |   THANG CUỐN →" : "← THANG CUỐN   |   CẦU THANG →";
+    sign(9, 2.75, 9.54, 1.85, 0.28, makeSignPlate(juncText, "#074139", "#caffeb"));
+    sign(stF2.x, 2.65, 3.55, 1.35, 0.28, makeSignPlate("↓ CẦU THANG T2", "#074139", "#56ffb6"));
+    sign(escF2.x, 2.65, 3.55, 1.45, 0.28, makeSignPlate("↑ THANG CUỐN", "#3a1026", "#ff9ec4"));
+
+    // Gallery brass accent sconces along north corridor walls
+    for (const sx of [4, 15]) {
+      box(sx, 1.65, 9.52, 0.1, 0.9, 0.08, m.wornBrass);
+      box(sx, 1.65, 9.57, 0.05, 0.72, 0.02, warm);
+    }
+
+    // Attach the bill to its breakable parent so it vanishes with the glass.
+    const table = floor.getObjectByName("vipBillTable");
+    if (!table) return;
+    const receipt = new THREE.Mesh(this.vipFace, m.graphic(384, 512, g => {
+      g.fillStyle = "#fff1ce";
+      g.fillRect(0, 0, 384, 512);
+      g.fillStyle = "#2b1721";
+      g.textAlign = "center";
+      g.font = "bold 39px sans-serif";
+      g.fillText("KTV   /   303", 192, 77);
+      g.font = "bold 26px sans-serif";
+      g.fillText("HÓA ĐƠN", 192, 150);
+      g.fillRect(28, 182, 328, 4);
+      g.font = "bold 46px monospace";
+      g.fillText(bill.toLocaleString("vi-VN") + "Đ", 192, 268, 348);
+      g.fillStyle = "#ab253a";
+      g.font = "bold 29px sans-serif";
+      g.fillText("CHƯA THANH TOÁN", 192, 360);
+      for (let i = 0; i < 46; i++) g.fillRect(51 + i * 6, 414, 1 + (i * 7) % 5, 51);
+    }));
+    receipt.position.set(room.billX + 1.27, room.tableHeight + 0.22, room.billZ - 0.19);
+    receipt.scale.set(0.36, 0.48, 1);
+    receipt.rotation.set(-0.42, 0.42, 0, "YXZ");
+    table.add(receipt);
+  }
+
+  /** W15 Tầng 2 landmarks: loud central bar canopy, lit stair landings and quieter service corridor signage. */
+  private buildFloor2Bar(floor: THREE.Group, m: ClubMaterials, round: Round3D) {
+    const group = this.floor2Fixtures;
+    group.clear();
+    floor.add(group);
+    const box = (x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
+      const mesh = new THREE.Mesh(this.vipBox, mat);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      group.add(mesh);
+      return mesh;
+    };
+    const sign = (x: number, y: number, z: number, w: number, h: number, text: string, bg: string, fg: string) => {
+      const mesh = new THREE.Mesh(
+        this.vipFace,
+        m.graphic(512, 112, (g) => {
+          g.fillStyle = bg;
+          g.fillRect(0, 0, 512, 112);
+          g.strokeStyle = fg;
+          g.lineWidth = 4;
+          g.strokeRect(6, 6, 500, 100);
+          g.fillStyle = fg;
+          g.textAlign = "center";
+          g.font = "bold 44px sans-serif";
+          g.fillText(text, 256, 72, 476);
+        }),
+      );
+      mesh.scale.set(w, h, 1);
+      mesh.position.set(x, y, z);
+      group.add(mesh);
+      return mesh;
+    };
+
+    // Central bar overhead canopy & glowing bottle display (bar sits at x=8..11, z=13..14)
+    box(9.5, 2.72, 13.5, 4.2, 0.24, 2.2, m.doorWood);
+    box(9.5, 2.58, 14.62, 4.1, 0.05, 0.05, m.neonAccent);
+    box(9.5, 2.58, 12.38, 4.1, 0.05, 0.05, m.neonPrimary);
+    sign(9.5, 2.72, 14.64, 2.4, 0.34, "BAR  TRUNG  TÂM  ·  TẦNG 2", "#1e0c24", "#ff9ee0");
+    // Stylized lit bottle row on top of the bar counter
+    for (let i = 0; i < 6; i++) {
+      box(8.1 + i * 0.56, 1.54, 13.5, 0.1, 0.28, 0.1, i % 2 === 0 ? m.neonPrimary : m.neonAccent);
+    }
+
+    // Service corridor & descent signage
+    sign(17, 2.72, 17.54, 1.24, 0.26, "LỐI NHÂN VIÊN", "#083a34", "#9dffe4");
+    sign(2, 2.72, 10.54, 1.24, 0.26, "LỐI TẮT NV", "#083a34", "#9dffe4");
+    const stF1 = round.level.stairs.find((s) => s.fromFloor === 1 && !s.isEscalator)!;
+    const escF1 = round.level.stairs.find((s) => s.fromFloor === 1 && s.isEscalator)!;
+    sign(stF1.x, 2.65, 3.55, 1.35, 0.28, "↓ CẦU THANG T1", "#074139", "#56ffb6");
+    sign(escF1.x, 2.65, 3.55, 1.55, 0.28, "↓ THANG CUỐN T1", "#07344a", "#63f0ff");
+
+    // Central bar vibrant lighting + lit Tầng 2 stair landings + quieter emerald service corridor
+    const barPink = new THREE.PointLight(0xff4ca8, 9.5, 10, 1.5);
+    barPink.position.set(9.5, 2.45, 14.8);
+    const barCyan = new THREE.PointLight(0x46e6ff, 8.5, 10, 1.5);
+    barCyan.position.set(9.5, 2.45, 11.8);
+    const landingLight = new THREE.PointLight(0xffd098, 7.5, 11, 1.5);
+    landingLight.position.set(10, 2.6, 20.5);
+    const serviceDim = new THREE.PointLight(0x3ad9b4, 4.5, 7, 1.6);
+    serviceDim.position.set(17, 2.5, 15.5);
+    group.add(barPink, barCyan, landingLight, serviceDim);
+  }
+
+  /** W16 Tầng 1 Grand Lobby: reception desk, visible glass EXIT and rain-lit Saigon night street. */
+  private buildFloor1Lobby(floor: THREE.Group, m: ClubMaterials) {
+    const group = this.floor1Fixtures;
+    group.clear();
+    floor.add(group);
+    const box = (x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
+      const mesh = new THREE.Mesh(this.vipBox, mat);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      group.add(mesh);
+      return mesh;
+    };
+    const sign = (x: number, y: number, z: number, w: number, h: number, mat: THREE.Material) => {
+      const mesh = new THREE.Mesh(this.vipFace, mat);
+      mesh.scale.set(w, h, 1);
+      mesh.position.set(x, y, z);
+      group.add(mesh);
+      return mesh;
+    };
+
+    // Reception desk overhead signage & glowing POS register (desk at x=13..16, z=3..4)
+    sign(
+      14.5,
+      2.68,
+      4.55,
+      2.2,
+      0.32,
+      m.graphic(512, 112, (g) => {
+        g.fillStyle = "#1c1218";
+        g.fillRect(0, 0, 512, 112);
+        g.strokeStyle = "#f2c95c";
+        g.lineWidth = 4;
+        g.strokeRect(6, 6, 500, 100);
+        g.fillStyle = "#ffe6a8";
+        g.textAlign = "center";
+        g.font = "bold 44px sans-serif";
+        g.fillText("LỄ TÂN  ·  THU NGÂN", 256, 72, 476);
+      }),
+    );
+    box(14.5, 1.48, 3.6, 0.42, 0.34, 0.14, m.wornBrass);
+    box(14.5, 1.48, 3.68, 0.34, 0.24, 0.02, m.neonExit);
+
+    // Grand Glass EXIT frame (visible down the red carpet from z = 14 before reachable)
+    for (const gx of [8.25, 10.75]) {
+      box(gx, 1.45, 0.12, 0.16, 2.9, 0.22, m.wornBrass);
+    }
+    const exitSign = sign(
+      9.5,
+      2.66,
+      0.26,
+      2.4,
+      0.38,
+      m.graphic(512, 112, (g) => {
+        g.fillStyle = "#063b2d";
+        g.fillRect(0, 0, 512, 112);
+        g.strokeStyle = "#56ffb6";
+        g.lineWidth = 5;
+        g.strokeRect(6, 6, 500, 100);
+        g.fillStyle = "#d4ffec";
+        g.textAlign = "center";
+        g.font = "bold 52px sans-serif";
+        g.fillText("LỐI RA  ·  EXIT", 256, 76, 476);
+      }),
+    );
+    exitSign.name = "lobbyExitSign";
+    // Translucent glass double-door panes slightly ajar inviting escape
+    box(8.85, 1.25, 0.08, 0.95, 2.45, 0.04, m.glass);
+    box(10.15, 1.25, 0.08, 0.95, 2.45, 0.04, m.glass);
+
+    // Rain-lit Saigon night street mural visible through the glass EXIT
+    const street = sign(
+      9.5,
+      1.6,
+      -2.6,
+      7.2,
+      3.6,
+      m.graphic(512, 256, (g) => {
+        const sky = g.createLinearGradient(0, 0, 0, 256);
+        sky.addColorStop(0, "#081024");
+        sky.addColorStop(0.58, "#132240");
+        sky.addColorStop(0.62, "#192030");
+        sky.addColorStop(1, "#0b0e18");
+        g.fillStyle = sky;
+        g.fillRect(0, 0, 512, 256);
+        // Distant neon streetlamp & taxi bokeh + wet asphalt reflections
+        const bokeh: [number, number, number, string][] = [
+          [110, 125, 26, "rgba(255,214,120,0.55)"],
+          [235, 136, 18, "rgba(255,82,168,0.5)"],
+          [310, 132, 22, "rgba(70,230,255,0.55)"],
+          [405, 122, 28, "rgba(255,214,120,0.5)"],
+        ];
+        for (const [bx, by, br, col] of bokeh) {
+          g.fillStyle = col;
+          g.beginPath();
+          g.arc(bx, by, br, 0, Math.PI * 2);
+          g.fill();
+          // Vertical wet-road reflection smear
+          g.fillRect(bx - br * 0.35, 160, br * 0.7, 88);
+        }
+        // Diagonal rain streaks
+        g.strokeStyle = "rgba(180,230,255,0.28)";
+        g.lineWidth = 1.5;
+        for (let i = 0; i < 65; i++) {
+          const rx = (i * 47) % 512;
+          const ry = (i * 31) % 240;
+          g.beginPath();
+          g.moveTo(rx, ry);
+          g.lineTo(rx - 8, ry + 26);
+          g.stroke();
+        }
+      }),
+    );
+    street.name = "rainStreetBackdrop";
+
+    // Warm lobby chandelier lights + cool rain-lit exterior spill + lit Tầng 1 landing
+    const lobbyWarm = new THREE.PointLight(0xffe1a6, 9, 13, 1.4);
+    lobbyWarm.position.set(9.5, 2.75, 9.5);
+    const exitSpill = new THREE.PointLight(0x63f0ff, 8.5, 9, 1.5);
+    exitSpill.position.set(9.5, 2.4, 1.2);
+    const landingLight = new THREE.PointLight(0xffd699, 7.5, 11, 1.5);
+    landingLight.position.set(10, 2.6, 20.5);
+    group.add(lobbyWarm, exitSpill, landingLight);
+  }
+
   private addDoorMesh(d: Door3D, m: ClubMaterials) {
     const fg = this.floorGroups[d.floor];
     const pivot = new THREE.Group();
@@ -607,12 +1283,19 @@ export class ClubRenderer3D {
     );
     leaf.position.set(0.48, 1.275, 0);
     leaf.castShadow = true;
-    const handle = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, 0.24, 0.18),
-      m.brass,
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.055, 0.24, 0.14),
+      m.wornBrass,
     );
-    handle.position.set(0.84, 1.15, 0);
-    pivot.add(leaf, handle);
+    plate.position.set(0.84, 1.06, 0);
+    const leverFront = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.028, 0.045),
+      m.wornBrass,
+    );
+    leverFront.position.set(0.79, 1.08, 0.09);
+    const leverBack = leverFront.clone();
+    leverBack.position.z = -0.09;
+    pivot.add(leaf, plate, leverFront, leverBack);
     pivot.rotation.y = d.angle;
     fg.add(pivot);
     this.doorPivots.set(d.id, pivot);
@@ -681,7 +1364,10 @@ export class ClubRenderer3D {
     for (const ev of list) {
       if (ev.kind === "table_break") {
         const tg = this.tableGroups.get(ev.obstacleId);
-        if (tg) tg.visible = false;
+        if (tg) {
+          tg.userData.broken = true;
+          tg.visible = false;
+        }
       } else if (ev.kind === "shake" && !this.reducedMotion) {
         this.shakeTimer = Math.max(this.shakeTimer, ev.ms / 1000);
         this.shakePower = Math.max(this.shakePower, ev.power * 35);
@@ -733,20 +1419,85 @@ export class ClubRenderer3D {
     };
   }
 
-  update(round: Round3D, dt: number, ix: number, iz: number) {
+  // Only the eye camera needs a lid over the diorama when looking up.
+  private ceiling = new THREE.Mesh(new THREE.PlaneGeometry(GRID_W, GRID_D));
+  private firstPerson = false;
+
+  setReducedMotion(enabled: boolean) {
+    this.reducedMotion = enabled;
+    if (enabled) this.shakeTimer = 0;
+  }
+
+  setFirstPerson(enabled: boolean) {
+    this.firstPerson = enabled;
+    this.ambientLight.intensity = 0.95;
+    this.dirLight.intensity = 1.45;
+    this.phoneSpot.visible = this.guardSpot.visible = false;
+    this.updateProjection();
+  }
+
+  private updateProjection() {
+    // Keep both edges of the centre aisle visible on narrow portrait screens.
+    this.camera.fov = this.firstPerson
+      ? THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(0.48 / this.camera.aspect)), 74, 94)
+      : 36;
+    this.camera.near = this.firstPerson ? 0.04 : 0.5;
+    this.camera.updateProjectionMatrix();
+  }
+
+  update(round: Round3D, dt: number, ix: number, iz: number, pitch = 0) {
     const t = round.t;
     const p = round.p;
 
-    // 1. Multi-floor visibility: hide floors strictly above the player so ceiling never blocks view
+    this.vipFixtures.visible = this.firstPerson && p.floor === 2;
+    this.floor2Fixtures.visible = this.firstPerson && p.floor === 1;
+    this.floor1Fixtures.visible = this.firstPerson && p.floor === 0;
+    for (const grp of [this.vipFixtures, this.floor2Fixtures, this.floor1Fixtures]) {
+      if (!grp.visible) continue;
+      for (const fixture of grp.children) {
+        if (fixture instanceof THREE.Light ||
+            (fixture instanceof THREE.Mesh && (fixture.material.isMeshBasicMaterial ||
+              fixture.material === this.mats?.neonPrimary ||
+              fixture.material === this.mats?.neonAccent))) {
+          fixture.visible = !round.isBlackout;
+        }
+      }
+    }
+    this.ceiling.visible = this.firstPerson && !p.stairTransit;
+    this.ceiling.position.set((GRID_W - 1) / 2, p.floor * FLOOR_HEIGHT + VIP_ROOM.ceiling, (GRID_D - 1) / 2);
+
+    // 1. Multi-floor visibility: keep both floors visible during continuous stair transit so no floor vanishes
+    const transit = p.stairTransit;
     for (let f = 0; f < FLOORS; f++) {
-      this.floorGroups[f].visible = f <= p.floor;
+      this.floorGroups[f].visible = this.firstPerson
+        ? f === p.floor || (!!transit && (f === transit.fromFloor || f === transit.toFloor))
+        : f <= p.floor || (!!transit && f === transit.fromFloor);
+    }
+
+    // 1b. W18 Unseen-room furniture culling in first person (cuts hidden booths/tables outside current room)
+    const insideVip303 =
+      this.firstPerson && p.floor === 2 && p.z > 16.4 && p.x > 6.3 && p.x < 13.7;
+    for (const fe of this.furnitureEntries) {
+      if (fe.group.userData.broken) {
+        fe.group.visible = false;
+        continue;
+      }
+      if (!this.firstPerson) {
+        fe.group.visible = true;
+      } else if (fe.floor !== p.floor) {
+        fe.group.visible = false;
+      } else if (insideVip303) {
+        fe.group.visible = fe.z >= 15.8 && fe.x >= 5.8 && fe.x <= 14.2;
+      } else {
+        fe.group.visible = Math.hypot(fe.x - p.x, fe.z - p.z) < 13.5;
+      }
     }
 
     // 2. Auto Wall-Cutaway: fade walls directly in front of the player (+z, +x toward camera)
     if (this.mats) {
       for (const w of this.wallEntries) {
         if (w.floor !== p.floor) continue;
-        const inFront =
+        const inFront = !this.firstPerson &&
           w.z >= p.z - 0.2 &&
           w.z <= p.z + 4.5 &&
           w.x >= p.x - 2.2 &&
@@ -768,10 +1519,10 @@ export class ClubRenderer3D {
 
     // 4. Blackout ("Cúp điện" / Electrical Breaker) vs Normal PBR Lighting
     const blackout = round.isBlackout;
-    this.ambientLight.intensity = blackout ? 0.08 : 0.95;
-    this.dirLight.intensity = blackout ? 0.04 : 1.45;
+    this.ambientLight.intensity = blackout ? 0.08 : this.firstPerson ? 1.15 : 0.95;
+    this.dirLight.intensity = blackout ? 0.04 : this.firstPerson ? 0.85 : 1.45;
     this.floorLights.forEach((l, f) => {
-      l.intensity = blackout ? 0 : f === p.floor ? 8 : 2;
+      l.intensity = blackout ? 0 : f === p.floor ? (this.firstPerson && f === 2 ? 3.5 : 8) : 2;
     });
     this.phoneSpot.visible = blackout;
     if (blackout) {
@@ -808,11 +1559,19 @@ export class ClubRenderer3D {
 
     // 5. Actors animation & positioning (GLB AnimationMixer or procedural fallback)
     for (const [a, rig] of this.actorRigs) {
-      const show = a.active && a.floor <= p.floor;
+      const show = a.active && (this.firstPerson ? a !== p && a.floor === p.floor : a.floor <= p.floor);
       rig.root.visible = show;
       if (!show) continue;
       rig.root.position.set(a.x, a.floor * FLOOR_HEIGHT + a.yOffset, a.z);
-      rig.root.rotation.y = a.yaw;
+      if (a.id >= 9 && dt > 0) {
+        // Smooth shortest-angle yaw interpolation so pursuer turns read naturally up close
+        let diff = a.yaw - rig.root.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        rig.root.rotation.y += diff * (1 - Math.exp(-12 * dt));
+      } else {
+        rig.root.rotation.y = a.yaw;
+      }
 
       const stunned = a.id >= 9 && a.until > t;
       let anim: AnimState = a.moving ? "Run" : "Idle";
@@ -822,6 +1581,8 @@ export class ClubRenderer3D {
         else if (round.meleeAnimUntil > t) anim = "Slam";
       } else if (stunned) {
         anim = "Stunned";
+      } else if (a.id === 9 && (round.bossLungeUntil > t || (a.floor === p.floor && Math.hypot(a.x - p.x, a.z - p.z) < 2.2))) {
+        anim = "Slam";
       } else if (a.id >= 3 && a.id <= 8 && a.panicUntil > t) {
         anim = "Panic";
       }
@@ -839,11 +1600,15 @@ export class ClubRenderer3D {
               : 0;
       }
 
-      rig.stunStars.visible = stunned;
+      rig.stunStars.visible = stunned && !this.firstPerson;
       if (stunned) rig.stunStars.rotation.y = t * 5;
-      if (a.id >= 3 && a.id <= 8) {
+      if (this.firstPerson) {
+        rig.ring.visible = false;
+      } else if (a.id >= 3 && a.id <= 8) {
         rig.root.scale.setScalar(a.used ? 0.88 : 1);
         rig.ring.visible = !a.used && a.panicUntil <= t;
+      } else {
+        rig.ring.visible = true;
       }
     }
 
@@ -863,7 +1628,7 @@ export class ClubRenderer3D {
       pm.visible = show;
       if (!show) continue;
       const ring = pm.getObjectByName("propRing");
-      if (ring) ring.visible = pr.state === "ground";
+      if (ring) ring.visible = !this.firstPerson && pr.state === "ground";
       if (pr.state === "ground") {
         const bob = this.reducedMotion ? 0 : Math.sin(t * 3.5 + pr.x) * 0.06;
         pm.position.set(pr.x, pr.floor * FLOOR_HEIGHT + 0.3 + bob, pr.z);
@@ -955,19 +1720,37 @@ export class ClubRenderer3D {
       let tm = this.trolleyMeshes.get(tr.id);
       if (!tm) {
         tm = new THREE.Group();
-        const cart = new THREE.Mesh(
-          new THREE.BoxGeometry(0.7, 0.65, 0.95),
-          new THREE.MeshStandardMaterial({ color: 0xe6c36e, metalness: 0.75, roughness: 0.25 }),
-        );
-        cart.position.y = 0.45;
-        cart.castShadow = true;
-        tm.add(cart);
+        const brassMat = this.mats?.wornBrass ?? new THREE.MeshStandardMaterial({ color: 0xd4ae5c, metalness: 0.82, roughness: 0.3 });
+        const woodMat = this.mats?.doorWood ?? new THREE.MeshStandardMaterial({ color: 0x3b2128, roughness: 0.48 });
+        // Lower & upper serving trays
+        const lower = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.92), woodMat);
+        lower.position.y = 0.22;
+        const upper = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.96), woodMat);
+        upper.position.y = 0.72;
+        upper.castShadow = true;
+        // 4 brass corner posts + push handle
+        for (const px of [-0.28, 0.28]) {
+          for (const pz of [-0.42, 0.42]) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.72, 8), brassMat);
+            post.position.set(px, 0.42, pz);
+            tm.add(post);
+          }
+        }
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.62, 8), brassMat);
+        handle.rotation.z = Math.PI / 2;
+        handle.position.set(0, 0.84, 0.44);
+        // Ice bucket on top tray
+        const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.22, 10), brassMat);
+        bucket.position.set(0, 0.86, -0.1);
+        tm.add(lower, upper, handle, bucket);
         this.worldGroup.add(tm);
         this.trolleyMeshes.set(tr.id, tm);
       }
-      tm.visible = tr.floor <= p.floor;
+      tm.visible = this.firstPerson ? tr.floor === p.floor : tr.floor <= p.floor;
       tm.position.set(tr.x, tr.floor * FLOOR_HEIGHT, tr.z);
-      tm.rotation.y = Math.atan2(tr.vx, tr.vz);
+      if (!tr.parked && (tr.vx !== 0 || tr.vz !== 0)) {
+        tm.rotation.y = Math.atan2(tr.vx, tr.vz);
+      }
     }
 
     // 6. Pickups, Caps, Slipper, Guide Arrow, Traps
@@ -1021,7 +1804,8 @@ export class ClubRenderer3D {
     }
 
     // Guide arrow pointing toward next stair or EXIT
-    if (round.guide) {
+    this.guideArrow.visible = !this.firstPerson;
+    if (!this.firstPerson && round.guide) {
       const ang = Math.atan2(round.guide.x - p.x, round.guide.z - p.z);
       const bob = this.reducedMotion ? 0 : Math.sin(t * 6) * 0.1;
       this.guideArrow.position.set(
@@ -1060,6 +1844,19 @@ export class ClubRenderer3D {
         (w.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - prog;
       }
     }
+
+    if (this.firstPerson) {
+      // A direct pass keeps the eye view legible without the diorama bloom.
+      // Keep the fallback camera near the current floor when switching mid-run.
+      this.camPos.set(p.x + 8.2, round.worldY + 11.4, p.z + 11.4);
+      this.camLook.set(p.x, round.worldY + 0.9, p.z);
+      this.camera.position.set(p.x, round.worldY + 1.62, p.z);
+      this.camera.rotation.set(pitch, p.yaw - Math.PI, 0, "YXZ");
+      this.updateFPHands(round, dt);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    this.fpHandsRoot.visible = false;
 
     // 8. Smooth 45° Diorama Camera with directional look-ahead & micro shake
     const py = p.floor * FLOOR_HEIGHT + p.yOffset * 0.4;

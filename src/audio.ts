@@ -5,6 +5,8 @@ export type AudioMood = {
   remix: boolean;
   remaining: number;
   percussion?: boolean;
+  /** 0 = open karaoke inside VIP room, 1 = muffled through corridor walls */
+  muffle?: number;
 };
 type Voice = { source: AudioScheduledSourceNode; gain: GainNode };
 const clamp = (v: number) =>
@@ -40,6 +42,7 @@ const chords = [
 export class KTVAudio {
   private context?: AudioContext;
   private music?: GainNode;
+  private musicFilter?: BiquadFilterNode;
   private effects?: GainNode;
   private master?: GainNode;
   private noise?: AudioBuffer;
@@ -77,6 +80,7 @@ export class KTVAudio {
       danger: this.mood.danger,
       remix: this.mood.remix,
       percussion: !!this.mood.percussion,
+      muffle: clamp(this.mood.muffle ?? 0),
       error: this.error,
     };
   }
@@ -88,6 +92,10 @@ export class KTVAudio {
         this.context = new AudioContext();
         const c = this.context;
         this.music = c.createGain();
+        this.musicFilter = c.createBiquadFilter();
+        this.musicFilter.type = "lowpass";
+        this.musicFilter.frequency.value = 4200;
+        this.musicFilter.Q.value = 0.8;
         this.effects = c.createGain();
         this.master = c.createGain();
         const limiter = c.createDynamicsCompressor();
@@ -96,7 +104,8 @@ export class KTVAudio {
         limiter.ratio.value = 5;
         limiter.attack.value = 0.004;
         limiter.release.value = 0.15;
-        this.music.connect(this.master);
+        this.music.connect(this.musicFilter);
+        this.musicFilter.connect(this.master);
         this.effects.connect(this.master);
         this.master.connect(limiter);
         limiter.connect(c.destination);
@@ -134,7 +143,41 @@ export class KTVAudio {
     this.levels();
   }
   update(mood: AudioMood) {
-    this.mood = { ...mood, danger: clamp(mood.danger) };
+    const muffle = clamp(mood.muffle ?? 0);
+    this.mood = { ...mood, danger: clamp(mood.danger), muffle };
+    if (this.context && this.musicFilter) {
+      const hz = 4200 - muffle * 3620; // 4200 Hz open -> 580 Hz muffled through walls
+      this.musicFilter.frequency.setTargetAtTime(hz, this.context.currentTime, 0.08);
+    }
+  }
+
+  /** Spatial stereo-panned footstep for an approaching pursuer (pan in [-1, 1], gain in [0, 1]). */
+  playFootstep(pan: number, volume: number) {
+    if (this.disposed || this.paused || this.muted || !this.context || !this.effects) return;
+    const vol = clamp(volume) * 0.28;
+    if (vol < 0.01) return;
+    const c = this.context;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(118, t);
+    osc.frequency.exponentialRampToValueAtTime(52, t + 0.085);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+    if (typeof c.createStereoPanner === "function") {
+      const panner = c.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), t);
+      osc.connect(g);
+      g.connect(panner);
+      panner.connect(this.effects);
+    } else {
+      osc.connect(g);
+      g.connect(this.effects);
+    }
+    osc.start(t);
+    osc.stop(t + 0.11);
   }
   setPaused(paused: boolean) {
     if (this.paused === paused) return;

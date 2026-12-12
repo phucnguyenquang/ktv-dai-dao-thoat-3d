@@ -211,8 +211,8 @@ footer {
 #top {
   position: absolute;
   top: max(12px, env(safe-area-inset-top));
-  left: 14px;
-  right: 14px;
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
   display: flex;
   gap: 10px;
   align-items: center;
@@ -229,7 +229,7 @@ footer {
 #chain {
   position: absolute;
   top: max(68px, calc(env(safe-area-inset-top) + 56px));
-  right: 14px;
+  right: max(14px, env(safe-area-inset-right));
   background: rgba(79, 25, 87, 0.9);
   color: #ffe895;
   padding: 5px 10px;
@@ -260,8 +260,10 @@ footer {
   padding: 8px 16px;
   border-radius: 14px;
   font-size: clamp(13px, 2vw, 16px);
+  line-height: 1.3;
   text-align: center;
   max-width: min(86vw, 480px);
+  overflow-wrap: break-word;
 }
 #call {
   position: absolute;
@@ -303,6 +305,11 @@ footer {
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+}
+.actions button {
+  max-width: min(56vw, 240px);
+  text-align: center;
+  line-height: 1.2;
 }
 #brawl.lit {
   border-color: #ffdf45;
@@ -423,4 +430,106 @@ small {
 }
 .mix input {
   accent-color: #ffcf29;
+}
+
+/* Desktop eye view. Keep touch controls and cutaway in the diorama. */
+#viewMode::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+#viewMode[aria-pressed="true"] {
+  background: #ffdf45;
+  color: #211337;
+  border-color: #fff3be;
+}
+#viewMode[aria-pressed="true"]::before {
+  background: currentColor;
+}
+
+#hud:not(.eyes) :is(#diorama, #lockHint, #bearing),
+#hud:not(.touch) #stick,
+#hud.eyes:not(.touch) #top button,
+#hud.touch #lockHint {
+  display: none;
+}
+#hud.eyes::after, #bearing {
+  position: absolute;
+  pointer-events: none;
+  left: 50%;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px #07020e;
+}
+#hud.eyes:has(#pauseLayer[hidden])::after {
+  content: "";
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  transform: translate(-50%, -50%);
+  background: white;
+}
+#bearing {
+  bottom: 32px;
+  margin-left: -21px;
+  width: 42px;
+  height: 42px;
+  background: #120c20ba;
+  border: 1px solid #ffffff59;
+}
+#bearing::before {
+  content: "";
+  position: absolute;
+  inset: 8px 12px 11px;
+  background: #72ffd5;
+  clip-path: polygon(50% 0, 100% 100%, 50% 77%, 0 100%);
+}
+#hud.eyes .cover {
+  overflow-y: auto;
+  justify-content: safe center;
+}
+
+#hud.touch :is(#top, #toast, #chain, .actions, .popup3d, .bubble3d) {
+  pointer-events: none;
+}
+#hud.touch .actions button, #hud.touch #top button {
+  pointer-events: auto;
+}
+#pauseLayer, dialog {
+  overflow-y: auto;
+  touch-action: pan-y;
+  justify-content: safe center;
+}
+#pauseLayer :is(h2, .mix, label), dialog :is(p, h2, .mix, label) { touch-action: pan-y; }
+#reduceMotion { width: 22px; height: 22px; }
+.reduced *, .reduced *::after { transition: none; animation: none; }
+@media (max-width: 570px) {
+  #record span { display: none; }
+  #lobby nav { width: 100%; }
+  #viewMode { padding: 6px 8px; font-size: 13px; }
+  aside { gap: 5px; }
+  #top { gap: 5px; left: 8px; right: 8px; }
+  #stats { font-size: 12px; padding: 7px; }
+  #damageBill { position: absolute; top: 50px; right: 0; }
+  #hud.touch #toast { width: max-content; top: 100px; }
+  #hud.touch #chain { top: 65px; left: 8px; right: auto; }
+  #hud.touch .actions button { max-width: 44vw; font-size: 13px; }
+  #hud.touch #bearing { bottom: 155px; }
+}
+@media (max-height: 500px) {
+  #lobby { padding: 6px 16px 12px; }
+  #lobby header i, #desc { display: none; }
+  #lobby h1 { font-size: 23px; margin: 0; }
+  #lobby header strong { font-size: 11px; padding: 2px 8px; }
+  .pick { padding: 4px; }
+  .pick b { font-size: 14px; }
+  footer { gap: 5px; }
+  #start { min-height: 40px; padding: 4px 22px; }
+  #hud.touch .actions { gap: 5px; bottom: 10px; }
+  #hud.touch .actions button { font-size: 13px; min-height: 44px; }
+  #hud.touch #toast { top: 66px; font-size: 12px; }
+  #pauseLayer { gap: 7px; padding: 8px; }
+  #pauseLayer .mix { margin: 0; gap: 3px; }
+  #pauseLayer button { padding: 5px 12px; min-height: 42px; }
 }

@@ -8,6 +8,7 @@ import {
   type EnvDevice3D,
   type Level3D,
   type Obstacle3D,
+  type StairLink,
 } from "./level3d";
 import {
   dist2D,
@@ -143,6 +144,7 @@ export interface Trolley3D {
   vx: number;
   vz: number;
   until: number;
+  parked?: boolean;
 }
 
 export interface DamageEntry {
@@ -160,6 +162,23 @@ export type Sim3DFX =
   | { kind: "door_slam"; doorId: string }
   | { kind: "table_break"; obstacleId: string };
 
+export type PursuerAIState =
+  | "routine"
+  | "investigate"
+  | "pursuit"
+  | "search"
+  | "recovery";
+
+export interface StairTransit {
+  stair: StairLink;
+  startT: number;
+  endT: number;
+  fromX: number;
+  fromZ: number;
+  fromFloor: number;
+  toFloor: number;
+}
+
 export interface Actor3D {
   id: number;
   floor: number;
@@ -175,8 +194,14 @@ export interface Actor3D {
   nextPlan: number;
   home: Node3D;
   target: Node3D;
+  aiState: PursuerAIState;
+  lastSeen: Node3D | null;
+  searchUntil: number;
+  investigatePos: Node3D | null;
+  stairTransit: StairTransit | null;
   panicUntil: number;
   enragedUntil: number;
+  shoveImmuneUntil: number;
   knockVx: number;
   knockVz: number;
   knockUntil: number;
@@ -207,8 +232,14 @@ export function makeActor3D(id: number, floor: number, x: number, z: number): Ac
     nextPlan: 0,
     home,
     target: { ...home },
+    aiState: "routine",
+    lastSeen: null,
+    searchUntil: 0,
+    investigatePos: null,
+    stairTransit: null,
     panicUntil: 0,
     enragedUntil: 0,
+    shoveImmuneUntil: 0,
     knockVx: 0,
     knockVz: 0,
     knockUntil: 0,
@@ -223,6 +254,7 @@ export class Round3D {
   private random: () => number;
 
   p: Actor3D;
+  independentFacing = false;
   enemies: Actor3D[];
   cast: Actor3D[];
   items: Actor3D[];
@@ -257,6 +289,7 @@ export class Round3D {
   stairCooldown = 0;
   meleeCd = 0;
   meleeAnimUntil = 0;
+  doorAnimUntil = 0;
   breakerBlackoutUntil = 0;
   breakerFloor = -1;
   guardBlindUntil = 0;
@@ -326,6 +359,8 @@ export class Round3D {
     };
 
     this.level = buildLevel3D(this.map);
+    this.notice = `Hóa đơn ${clubBills[this.map].toLocaleString("vi-VN")}Đ · Ví 47.000Đ! Chạy ra cửa!`;
+    this.expire = 4.5;
     this.queue = shuffle(
       Array.from({ length: 12 }, (_, i) => i),
       this.random,
@@ -334,19 +369,22 @@ export class Round3D {
     const s = this.level.start;
     this.p = makeActor3D(hero, s.floor, s.x, s.z);
 
-    // Pursuers: Manager on Floor 2, Guard on Floor 1, Accountant on Floor 0
+    // Pursuers: Manager on Floor 2, Guard on Floor 1, Accountant behind Floor 0 reception desk
     this.enemies = [
       makeActor3D(9, 2, 2, 21),
       makeActor3D(10, 1, 10, 19),
-      makeActor3D(11, 0, 10, 4),
+      makeActor3D(11, 0, 15, 2),
     ];
+    // Manager immediately heads to investigate VIP 303's doorway
+    this.enemies[0].aiState = "investigate";
+    this.enemies[0].investigatePos = { floor: 2, x: 10, z: 16 };
     this.enemies[1].active = false;
     this.enemies[2].active = false;
 
     // 3 NPCs: one per floor
     const picks = shuffle([3, 4, 5, 6, 7, 8], this.random);
     this.cast = [
-      makeActor3D(picks[0], 2, 10, 13),
+      makeActor3D(picks[0], 2, 12, 15),
       makeActor3D(picks[1], 1, 6, 13),
       makeActor3D(picks[2], 0, 6, 12),
     ];
@@ -354,7 +392,7 @@ export class Round3D {
     // Pickups across all 3 floors (12=mic, 13=fruit, 14=energy, 15=clock, 16=banana)
     const itemSpecs: [number, number, number, number][] = [
       // Floor 2
-      [12, 2, 6, 18],
+      [12, 2, 7, 18],
       [13, 2, 14, 14],
       [14, 2, 5, 11],
       [15, 2, 16, 7],
@@ -404,6 +442,12 @@ export class Round3D {
       yOffset: 0,
     }));
 
+    // Signature parked KTV service trolleys (Tầng 3 corridor & Tầng 2 hallway, clear of NPCs/props)
+    this.trolleys = [
+      { id: "tr_vip", floor: 2, x: 14, z: 14, vx: 0, vz: 0, until: 999, parked: true },
+      { id: "tr_bar", floor: 1, x: 5, z: 14, vx: 0, vz: 0, until: 999, parked: true },
+    ];
+
     this.updateGuide();
   }
 
@@ -449,7 +493,12 @@ export class Round3D {
     if (this.guideKey === k) return;
     this.guideKey = k;
     this.route = findPath3D(this.level, this.p, this.level.exit, this.t);
-    this.guide = this.route[Math.min(4, this.route.length - 1)] ?? this.level.exit;
+    // Stop the look-ahead at the stair entrance, before the landing jumps rows.
+    this.guide = this.level.exit;
+    for (const node of this.route.slice(0, 5)) {
+      if (node.floor !== this.p.floor) break;
+      this.guide = node;
+    }
   }
 
   /** Nearest vaultable obstacle in front of the player */
@@ -528,6 +577,45 @@ export class Round3D {
     return best;
   }
 
+  get nearTrolley(): Trolley3D | null {
+    let best: Trolley3D | null = null;
+    let bestD = 1.85;
+    for (const tr of this.trolleys) {
+      if (!tr.parked || tr.floor !== this.p.floor) continue;
+      const d = dist2D(this.p, tr);
+      if (d < bestD) {
+        bestD = d;
+        best = tr;
+      }
+    }
+    return best;
+  }
+
+  pushTrolley(tr?: Trolley3D | null): boolean {
+    const cart = tr ?? this.nearTrolley;
+    if (!cart || !cart.parked || this.end || this.vaultEnd > this.t) return false;
+    const fx = Math.sin(this.p.yaw);
+    const fz = Math.cos(this.p.yaw);
+    cart.parked = false;
+    cart.vx = fx * 8.5;
+    cart.vz = fz * 8.5;
+    cart.until = this.t + 2.4;
+    this.meleeAnimUntil = Math.max(this.meleeAnimUntil, this.t + 0.28);
+    this.sound("slap");
+    this.emit({ kind: "shake", power: 0.008, ms: 150 });
+    this.emit({
+      kind: "popup",
+      floor: cart.floor,
+      x: cart.x,
+      z: cart.z,
+      text: "ĐẨY XE PHỤC VỤ!",
+      color: "#63fcff",
+    });
+    this.say("Đẩy xe phục vụ chắn đường!");
+    this.alertPursuers(cart.floor, cart.x, cart.z, 9);
+    return true;
+  }
+
   /** Soft auto-aim landing target when throwing a held prop */
   getThrowTarget(): { x: number; z: number; locked: boolean } {
     const p = this.p;
@@ -567,11 +655,10 @@ export class Round3D {
     return { x: tx, z: tz, locked: false };
   }
 
-  /** Context-sensitive combat/prop button: Throw -> Pick up -> Melee Shove */
+  /** Primary combat action: Throw if holding a prop, otherwise Melee Shove (never accidental pickup). */
   brawlOrThrow(): boolean {
     if (this.end || this.vaultEnd > this.t) return false;
     if (this.heldProp) return this.throwProp();
-    if (this.nearProp) return this.pickupProp();
     return this.melee();
   }
 
@@ -582,7 +669,7 @@ export class Round3D {
     pr.state = "held";
     this.heldProp = pr;
     this.sound("ding");
-    this.say(`Cầm ${propLabels[pr.kind]}! Bấm F để ném!`);
+    this.say(`Cầm ${propLabels[pr.kind]}! Sẵn sàng ném!`);
     this.emit({
       kind: "popup",
       floor: this.p.floor,
@@ -613,7 +700,9 @@ export class Round3D {
     pr.startT = this.t;
     pr.endT = this.t + flight;
     pr.yOffset = 1.1;
-    this.p.yaw = Math.atan2(target.x - this.p.x, target.z - this.p.z);
+    if (!this.independentFacing) {
+      this.p.yaw = Math.atan2(target.x - this.p.x, target.z - this.p.z);
+    }
     this.meleeAnimUntil = this.t + 0.24;
     this.throwCount++;
     this.sound("vault");
@@ -649,42 +738,76 @@ export class Round3D {
 
     let hitSomething = false;
 
-    // 1. Hit nearby pursuers
-    for (const e of this.enemies) {
-      if (!e.active || e.floor !== p.floor) continue;
-      const d = dist2D(p, e);
-      if (d < 1.9) {
-        const dx = d > 0.05 ? (e.x - p.x) / d : fx;
-        const dz = d > 0.05 ? (e.z - p.z) / d : fz;
-        this.hitEnemy(e, dx, dz, 0.95, 6.8, moveName);
-        hitSomething = true;
+    const canHit = (target: Node3D, range: number) => {
+      if (target.floor !== p.floor) return false;
+      const d = dist2D(p, target);
+      if (d >= range) return false;
+      if (d > 0.25) {
+        const dot = ((target.x - p.x) * fx + (target.z - p.z) * fz) / d;
+        if (dot < 0.3) return false;
       }
+      return hasLineOfSight3D(this.level, p, target, this.t);
+    };
+
+    // 1. Hit nearby pursuers (directional forward cone + unobstructed line of sight + anti-stunlock poise)
+    for (const e of this.enemies) {
+      if (!e.active || !canHit(e, 1.9)) continue;
+      const d = dist2D(p, e);
+      const dx = d > 0.05 ? (e.x - p.x) / d : fx;
+      const dz = d > 0.05 ? (e.z - p.z) / d : fz;
+      if (e.shoveImmuneUntil > this.t) {
+        // Post-recovery poise: repeated shove cannot stunlock indefinitely
+        this.emit({
+          kind: "popup",
+          floor: e.floor,
+          x: e.x,
+          z: e.z,
+          text: "KHÁNG ĐẨY!",
+          color: "#ffb454",
+        });
+        this.emit({ kind: "bubble", actorId: e.id, text: "Đừng hòng đẩy nữa!", color: "#ffb454" });
+        hitSomething = true;
+        continue;
+      }
+      this.hitEnemy(e, dx, dz, 0.95, 6.8, moveName);
+      e.shoveImmuneUntil = this.t + 0.95 + 1.8;
+      hitSomething = true;
+    }
+
+    // 1b. Shove a parked service trolley in front
+    const cart = this.nearTrolley;
+    if (cart && canHit(cart, 1.85)) {
+      this.pushTrolley(cart);
+      hitSomething = true;
     }
 
     // 2. Hit nearby friendly NPCs (Đào / nhân viên)
     for (const n of this.cast) {
-      if (n.floor !== p.floor || n.panicUntil > this.t) continue;
+      if (n.panicUntil > this.t || !canHit(n, 1.8)) continue;
       const d = dist2D(p, n);
-      if (d < 1.8) {
-        const dx = d > 0.05 ? (n.x - p.x) / d : fx;
-        const dz = d > 0.05 ? (n.z - p.z) / d : fz;
-        this.hitFriendlyNPC(n, dx, dz);
-        hitSomething = true;
-      }
+      const dx = d > 0.05 ? (n.x - p.x) / d : fx;
+      const dz = d > 0.05 ? (n.z - p.z) / d : fz;
+      this.hitFriendlyNPC(n, dx, dz);
+      hitSomething = true;
     }
 
-    // 3. Hit nearby environment devices (breaker / speaker)
+    // 3. Hit nearby environment devices (breaker / speaker) in front with clear sightline
     const dev = this.nearDevice;
-    if (dev) {
+    if (dev && canHit(dev, 1.9)) {
       this.triggerDevice(dev);
       hitSomething = true;
     }
 
-    // 4. Smash glass VIP table directly in front
+    // 4. Smash glass VIP table directly in front (only if not behind a wall/closed door)
     const checkX = Math.round(p.x + fx * 1.15);
     const checkZ = Math.round(p.z + fz * 1.15);
     const frontObs = this.level.cells.get(cellKey(p.floor, checkX, checkZ));
-    if (frontObs && frontObs.kind === "table" && !frontObs.broken) {
+    if (
+      frontObs &&
+      frontObs.kind === "table" &&
+      !frontObs.broken &&
+      hasLineOfSight3D(this.level, p, { floor: p.floor, x: checkX, z: checkZ }, this.t)
+    ) {
       this.breakTable(frontObs);
       hitSomething = true;
     }
@@ -718,7 +841,20 @@ export class Round3D {
     this.emit({ kind: "shake", power: 0.011, ms: 200 });
     this.say("VỠ BÀN KÍNH VIP! +5.000.000Đ!");
     this.cue("brawl");
+    this.alertPursuers(obs.floor, cx, cz, 10);
     return true;
+  }
+
+  alertPursuers(floor: number, x: number, z: number, radius = 9) {
+    for (const e of this.enemies) {
+      if (!e.active || e.floor !== floor || e.until > this.t) continue;
+      if (e.aiState === "pursuit") continue;
+      if (dist2D(e, { x, z }) <= radius) {
+        e.investigatePos = { floor, x: Math.round(x), z: Math.round(z) };
+        e.aiState = "investigate";
+        e.nextPlan = 0;
+      }
+    }
   }
 
   triggerDevice(dev: EnvDevice3D): boolean {
@@ -961,6 +1097,7 @@ export class Round3D {
     d.state = "slammed";
     d.angle = 0;
     d.lockedUntil = this.t + 2.2;
+    this.doorAnimUntil = this.t + 0.34;
     this.slams++;
     this.sound("door_slam");
     this.emit({ kind: "door_slam", doorId: d.id });
@@ -995,6 +1132,7 @@ export class Round3D {
       }
     }
     this.say("Sập cửa chặn truy đuổi!");
+    this.alertPursuers(d.floor, d.x, d.z, 9);
     return true;
   }
 
@@ -1109,8 +1247,22 @@ export class Round3D {
       }
       return;
     }
-    // Otherwise attempt to slam a nearby 3D door
-    this.slamDoor();
+    // Signature parked service trolley push
+    const tr = this.nearTrolley;
+    if (tr) {
+      this.pushTrolley(tr);
+      return;
+    }
+    // Choose the closer of a nearby door or ground prop so a distant door never steals pickup.
+    const d = this.nearDoor;
+    const pr = this.nearProp;
+    const canSlam =
+      !!d && !(d.state === "slammed" && d.lockedUntil > this.t) && dist2D(this.p, d) >= 0.65;
+    if (pr && (!canSlam || dist2D(this.p, pr) <= dist2D(this.p, d!))) {
+      this.pickupProp();
+      return;
+    }
+    if (canSlam) this.slamDoor();
   }
 
   guardSees(e: Actor3D, p: Node3D): boolean {
@@ -1155,6 +1307,13 @@ export class Round3D {
     }
   }
 
+  /** Horizontal movement relative to facing. step() limits diagonal speed. */
+  viewMovement(right: number, forward: number) {
+    const s = Math.sin(this.p.yaw);
+    const c = Math.cos(this.p.yaw);
+    return { x: forward * s - right * c, z: forward * c + right * s };
+  }
+
   private moveActor(a: Actor3D, dx: number, dz: number) {
     const r = 0.28;
     const canStand = (nx: number, nz: number) => {
@@ -1178,7 +1337,7 @@ export class Round3D {
     if (canStand(a.x + dx, a.z)) a.x += dx;
     if (canStand(a.x, a.z + dz)) a.z += dz;
     if (Math.hypot(dx, dz) > 0.001) {
-      a.yaw = Math.atan2(dx, dz);
+      if (a !== this.p || !this.independentFacing) a.yaw = Math.atan2(dx, dz);
       a.moving = true;
     } else {
       a.moving = false;
@@ -1187,6 +1346,7 @@ export class Round3D {
 
   step(dt: number, ix: number, iz: number) {
     if (this.end) return;
+    const previousTime = this.t;
     this.t += dt;
     this.clock = Math.max(0, this.clock - dt);
     const t = this.t;
@@ -1220,15 +1380,57 @@ export class Round3D {
         this.say("Sắp tới • " + events[this.queue[this.fired]]);
     }
 
-    // Player movement or Vaulting arc
-    if (this.vaultEnd > t) {
+    // Player movement, continuous stair traversal, or Vaulting arc
+    // Include the frame crossing the end time so the arc reaches its exact landing.
+    if (p.stairTransit) {
+      const tr = p.stairTransit;
+      const prog = Math.min(1, (t - tr.startT) / Math.max(0.01, tr.endT - tr.startT));
+      p.x = tr.fromX + (tr.stair.x - tr.fromX) * prog;
+      p.z = tr.fromZ + (tr.stair.landingZ - tr.fromZ) * prog;
+      p.yOffset = (tr.toFloor - tr.fromFloor) * FLOOR_HEIGHT * prog;
+      p.moving = true;
+      if (prog >= 1) {
+        p.floor = tr.toFloor;
+        // Landing occupancy check: nudge 1 cell sideways if a pursuer is right on the landing
+        let lx = tr.stair.x;
+        const lz = tr.stair.landingZ;
+        const occupied = this.enemies.some(
+          (e) => e.active && e.floor === p.floor && dist2D(e, { x: lx, z: lz }) < 0.85,
+        );
+        if (occupied) {
+          for (const dx of [1, -1]) {
+            if (isCellWalkable(this.level, p.floor, lx + dx, lz, t, false)) {
+              lx += dx;
+              break;
+            }
+          }
+        }
+        p.x = lx;
+        p.z = lz;
+        p.yOffset = 0;
+        p.stairTransit = null;
+        this.stairCooldown = t + 0.9;
+        const floorName = ["Tầng 1 · Sảnh", "Tầng 2 · Karaoke", "Tầng 3 · VIP"][p.floor];
+        this.emit({
+          kind: "popup",
+          floor: p.floor,
+          x: p.x,
+          z: p.z,
+          text: floorName.toUpperCase(),
+          color: "#56ffb6",
+        });
+        if (tr.stair.isEscalator && tr.stair.escalatorDir === -1) {
+          this.boost = Math.max(this.boost, t + 1.5);
+        }
+      }
+    } else if (this.vaultEnd > previousTime) {
       const prog = Math.min(
         1,
         (t - this.vaultStart) / Math.max(0.01, this.vaultEnd - this.vaultStart),
       );
       p.x = this.vaultFrom.x + (this.vaultTo.x - this.vaultFrom.x) * prog;
       p.z = this.vaultFrom.z + (this.vaultTo.z - this.vaultFrom.z) * prog;
-      p.yOffset = Math.sin(prog * Math.PI) * 1.15;
+      p.yOffset = prog === 1 ? 0 : Math.sin(prog * Math.PI) * 1.15;
       p.moving = true;
     } else {
       p.yOffset = 0;
@@ -1263,38 +1465,32 @@ export class Round3D {
         this.moveActor(p, this.vx * dt * trapSlow, this.vz * dt * trapSlow);
       }
 
-      // Check stairs / escalators for floor transitions
-      if (t >= this.stairCooldown) {
+      // Check stairs / escalators for continuous floor descent
+      if (t >= this.stairCooldown && !p.stairTransit) {
         for (const st of this.level.stairs) {
           if (
             p.floor === st.fromFloor &&
             Math.abs(p.x - st.x) < 0.85 &&
             Math.abs(p.z - st.z) < 0.85
           ) {
-            p.floor = st.toFloor;
-            p.x = st.x;
-            p.z = st.z + 2;
-            this.stairCooldown = t + 0.9;
+            const dur = st.isEscalator ? (st.escalatorDir === -1 ? 0.62 : 1.35) : 0.85;
+            p.stairTransit = {
+              stair: st,
+              startT: t,
+              endT: t + dur,
+              fromX: p.x,
+              fromZ: p.z,
+              fromFloor: st.fromFloor,
+              toFloor: st.toFloor,
+            };
+            this.stairCooldown = t + dur + 0.9;
             this.sound("stair");
-            const floorName = ["Tầng 1 · Sảnh", "Tầng 2 · Karaoke", "Tầng 3 · VIP"][
-              p.floor
-            ];
+            const floorName = ["Tầng 1 · Sảnh", "Tầng 2 · Karaoke", "Tầng 3 · VIP"][st.toFloor];
             this.say(
               st.isEscalator && st.escalatorDir === 1
                 ? `${floorName} (Ngược thang cuốn!)`
                 : `Xuống ${floorName}!`,
             );
-            this.emit({
-              kind: "popup",
-              floor: p.floor,
-              x: p.x,
-              z: p.z,
-              text: floorName.toUpperCase(),
-              color: "#56ffb6",
-            });
-            if (st.isEscalator && st.escalatorDir === -1) {
-              this.boost = Math.max(this.boost, t + 1.5);
-            }
             break;
           }
         }
@@ -1423,9 +1619,10 @@ export class Round3D {
     // Expire floor hazards (puddles, smoke)
     this.hazards = this.hazards.filter((h) => h.until > t);
 
-    // Update runaway service trolleys (from Nhi Xe Đẩy)
+    // Update service trolleys (parked or runaway)
     for (let i = this.trolleys.length - 1; i >= 0; i--) {
       const tr = this.trolleys[i];
+      if (tr.parked) continue;
       if (tr.until <= t) {
         this.trolleys.splice(i, 1);
         continue;
@@ -1470,15 +1667,25 @@ export class Round3D {
       }
     }
 
-    // Pursuer AI across all 3 floors
+    // Pursuer AI across all 3 floors:
+    // Progression activates each floor's pursuer immediately on arrival; time drives escalation.
     const remix = this.event === 4 ? 1.25 : 1;
+    const escalation = this.clock <= 25 ? 1.12 : this.clock <= 50 ? 1.06 : 1;
     for (const [i, e] of this.enemies.entries()) {
-      e.active = e.active || this.clock <= [100, 60, 30][i];
+      const floorThreshold = [2, 1, 0][i];
+      const wasActive = e.active;
+      e.active = e.active || p.floor <= floorThreshold || this.clock <= [100, 60, 30][i];
+      if (!wasActive && e.active) {
+        e.aiState = "investigate";
+        e.investigatePos = { floor: e.floor, x: Math.round(p.x), z: Math.round(p.z) };
+        e.nextPlan = 0;
+      }
       e.moving = false;
       if (!e.active) continue;
 
       // Knockback physics (runs even while stunned; smashing into a glass table shatters it!)
       if (e.knockUntil > t) {
+        e.aiState = "recovery";
         const nx = e.x + e.knockVx * dt;
         const nz = e.z + e.knockVz * dt;
         const hitObs = this.level.cells.get(cellKey(e.floor, Math.round(nx), Math.round(nz)));
@@ -1498,8 +1705,10 @@ export class Round3D {
         continue;
       }
 
-      if (e.until > t || this.event === 5 || this.event === 11)
+      if (e.until > t || this.event === 5 || this.event === 11) {
+        e.aiState = "recovery";
         continue;
+      }
 
       // Slip on beer/fruit puddle hazard
       const slipped = this.hazards.some(
@@ -1507,6 +1716,7 @@ export class Round3D {
       );
       if (slipped) {
         e.until = Math.max(e.until, t + 1.35);
+        e.aiState = "recovery";
         e.nextPlan = 0;
         this.sound("slipper");
         this.emit({ kind: "popup", floor: e.floor, x: e.x, z: e.z, text: "TRƯỢT TÉ!", color: "#72e9ff" });
@@ -1521,19 +1731,44 @@ export class Round3D {
         dist2D(p, e) < (this.isBlackout ? 4 : 11) &&
         hasLineOfSight3D(this.level, p, e, t);
 
-      if (t >= e.nextPlan) {
-        e.nextPlan = t + 0.35;
-        const chase =
-          (visible || this.shoe > t || this.spot > t || i === 0) &&
-          this.apron <= t;
-        if (this.lure > t) e.target = { ...this.lurePos };
-        else if (chase) e.target = { floor: p.floor, x: Math.round(p.x), z: Math.round(p.z) };
-        else if (e.floor === e.target.floor && dist2D(e, e.target) < 0.8) {
+      if (this.lure > t) {
+        e.aiState = "investigate";
+        e.target = { ...this.lurePos };
+      } else if ((visible || this.shoe > t || this.spot > t) && this.apron <= t) {
+        e.aiState = "pursuit";
+        e.lastSeen = { floor: p.floor, x: Math.round(p.x), z: Math.round(p.z) };
+        e.searchUntil = t + (this.clock <= 30 ? 5.5 : 4.0);
+        e.investigatePos = null;
+        e.target = { ...e.lastSeen };
+      } else if (e.lastSeen && e.searchUntil > t && this.apron <= t) {
+        // Sight lost (around a corner, closed door, or smoke): search last known position
+        e.aiState = "search";
+        e.target = { ...e.lastSeen };
+        if (e.floor === e.lastSeen.floor && dist2D(e, e.lastSeen) < 0.75) {
+          e.searchUntil = Math.min(e.searchUntil, t + 0.8);
+        }
+      } else if (e.investigatePos && this.apron <= t) {
+        e.aiState = "investigate";
+        e.target = { ...e.investigatePos };
+        if (e.floor === e.investigatePos.floor && dist2D(e, e.investigatePos) < 0.9) {
+          e.investigatePos = null;
+          e.aiState = "routine";
+        }
+      } else {
+        e.lastSeen = null;
+        e.aiState = "routine";
+        if (e.floor === e.target.floor && dist2D(e, e.target) < 0.8) {
           e.target =
             dist2D(e.target, e.home) < 0.8
               ? { floor: e.home.floor, x: Math.min(GRID_W - 2, e.home.x + 6), z: e.home.z }
               : { ...e.home };
         }
+      }
+
+      const chase = e.aiState === "pursuit";
+
+      if (t >= e.nextPlan) {
+        e.nextPlan = t + 0.35;
         e.route = findPath3D(this.level, e, e.target, t);
 
         if (chase && visible && t - this.lastShout > 9) {
@@ -1586,20 +1821,70 @@ export class Round3D {
         }
       }
 
+      // Continuous pursuer stair traversal
+      if (e.stairTransit) {
+        const tr = e.stairTransit;
+        const prog = Math.min(1, (t - tr.startT) / Math.max(0.01, tr.endT - tr.startT));
+        e.x = tr.fromX + (tr.stair.x - tr.fromX) * prog;
+        e.z = tr.fromZ + (tr.stair.landingZ - tr.fromZ) * prog;
+        e.yOffset = (tr.toFloor - tr.fromFloor) * FLOOR_HEIGHT * prog;
+        e.moving = true;
+        if (prog >= 1) {
+          e.floor = tr.toFloor;
+          e.x = tr.stair.x;
+          e.z = tr.stair.landingZ;
+          e.yOffset = 0;
+          e.stairTransit = null;
+          e.nextPlan = 0;
+        }
+        continue;
+      }
+
       const nextNode = e.route[0];
       if (nextNode) {
         if (nextNode.floor !== e.floor) {
-          // Traverse stairs between floors
-          e.floor = nextNode.floor;
-          e.x = nextNode.x;
-          e.z = nextNode.z;
+          // Begin continuous stair descent/ascent between floors
+          const matchStair = this.level.stairs.find(
+            (s) =>
+              (s.fromFloor === e.floor && s.toFloor === nextNode.floor && Math.abs(s.x - e.x) < 1.5) ||
+              (s.toFloor === e.floor && s.fromFloor === nextNode.floor && Math.abs(s.x - e.x) < 1.5),
+          );
+          const stairObj: StairLink = matchStair ?? {
+            id: "st_dyn",
+            fromFloor: e.floor,
+            toFloor: nextNode.floor,
+            x: nextNode.x,
+            z: e.z,
+            landingZ: nextNode.z,
+            isEscalator: false,
+            escalatorDir: -1,
+          };
+          e.stairTransit = {
+            stair: { ...stairObj, x: nextNode.x, landingZ: nextNode.z },
+            startT: t,
+            endT: t + 0.95,
+            fromX: e.x,
+            fromZ: e.z,
+            fromFloor: e.floor,
+            toFloor: nextNode.floor,
+          };
           e.route.shift();
         } else {
           const d = dist2D(nextNode, e);
           const lunge = i === 0 && this.bossLungeUntil > t ? 1.22 : 1;
           const rage = e.enragedUntil > t ? 1.12 : 1;
+          const stateMul =
+            e.aiState === "pursuit"
+              ? 1
+              : e.aiState === "investigate"
+                ? 0.9
+                : e.aiState === "search"
+                  ? 0.84
+                  : 0.78;
           const speed =
             [3.05, 3.2, 2.4][i] *
+            stateMul *
+            escalation *
             lunge *
             rage *
             remix *
@@ -1617,9 +1902,11 @@ export class Round3D {
         }
       }
 
-      // Capture / One-Slipper Rescue check
+      // Capture / One-Slipper Rescue check (cannot capture mid-vault or mid-stairwell)
       if (
         e.floor === p.floor &&
+        !p.stairTransit &&
+        !e.stairTransit &&
         dist2D(p, e) < 0.72 &&
         this.vaultEnd <= t &&
         this.apron <= t &&

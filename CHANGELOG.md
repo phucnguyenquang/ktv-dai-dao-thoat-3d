@@ -2,6 +2,59 @@
 
 Use [the tracker](docs/TRACKER.md) for proposals and ongoing tasks. Record shipped changes here.
 
+## Unreleased
+
+### W18–W20 · Performance, UX Polish & Local Release Candidate · 2026-12-12
+
+- Added unseen-room furniture culling in first person (`42,398 → 21,994` visible tris in VIP 303, −48%) and fixed per-restart GPU geometry/material and cloned `SkinnedMesh` `skeleton.dispose()` DataTexture leaks in `ClubRenderer3D.clearWorld()`.
+- Refined landscape safe-area insets (`#top`, `#chain`), long Vietnamese button label wrapping on narrow screens, and accessible `role="status" aria-live="polite"` captions (`#toast`).
+- Completed full 44-file release audit (`3,667,446` built bytes / `25,000,000` cap), 52/52 Vitest, and 17/17 Chrome WebGL tests. Local release candidate ready; no deployment performed.
+
+### W13–W17 · Continuous Stairs, Full 3-Floor Building & Review C · 2026-12-12
+
+- Replaced instant floor teleports with continuous `StairTransit` descent for player and pursuers (`0.85s` stairs, `0.62s` down-escalator + boost, `1.35s` up-escalator), dual-floor visibility during transit, physical stair steps/handrails, and landing occupancy nudge.
+- Expanded Tầng 3 (`VIP 301`, `LỐI NHÂN VIÊN`, dynamic stair/escalator junction signs), Tầng 2 (`BAR TRUNG TÂM · TẦNG 2` backlit canopy, bottle row, quieter emerald service corridor & audio muffling), and Tầng 1 (`LỄ TÂN · THU NGÂN`, translucent glass `LỐI RA · EXIT`, rain-lit Saigon night street backdrop, lit landings, and verified PNG receipt download).
+- Verified full 3-hero × 3-layout × daily-seed + exploratory matrix (Review C) with zero skips or disconnected routes.
+
+### W12 · Anti-stunlock poise & service trolleys · 2026-12-12
+
+- Added post-recovery shove poise immunity (`KHÁNG ĐẨY!`) so repeated shoves cannot stunlock pursuers indefinitely, and placed signature pushable 2-tier brass KTV service trolleys on Tầng 3 and Tầng 2 (`E` / `F` launches them to bowl over pursuers).
+
+### W11 · Pursuer AI states & progression encounters · 2026-12-12
+
+- Implemented five pursuer AI states (`routine`, `investigate`, `pursuit`, `search`, `recovery`) with sight-loss search around corners/closed doors, progression-triggered Guard (Tầng 2) and Accountant (Tầng 1) activation, and clock-based speed escalation.
+
+### W05–W10 · Phase 2 Showcase & Review B · 2026-12-12
+
+- Added separate metric GLB loader with 404 procedural fallback (`src/assets.ts`), wired oxblood `vip-booth.glb` and smoked-glass `vip-table.glb` in VIP 303, and authored original skinned `fp-hand.glb` (12 bones) and `enemy-9.glb` Manager (13 bones, 8 clips) in Blender 5.3.1.
+- Upgraded VIP 303 with coffered matte ceiling, ribbed burgundy acoustic walls, worn brushed-brass trim and door lever handles, warm practical sconces, karaoke screen spill and bloom-free grounded first-person views.
+- Mounted animated first-person forearms/hands (`idle`, `reach`, `door`, `vault`, `shove`), separated prop pickup onto `E` with closest-target priority, made melee contact directional and blocked by walls/closed doors, and connected bill reveal, muffled karaoke, stereo-panned spatial footsteps and muted directional approach captions.
+- Passed Review B at locked 60.0 FPS (16.70 ms median, 16.80 ms p95, 296 draw calls, 34,125 visible tris) and 3,659,038 built bytes.
+
+### W04 · VIP 303 and corridor · 2026-12-12
+
+- Enclosed the starting suite, added a venue-specific bill, vaultable table, carpet and lit wayfinding. Reframed portrait view and fixed a short landing when a simulation step crossed the end of a vault.
+
+### W03 · Touch controls · 2026-12-12
+
+- Added touch first person with independent movement, swipe look and action inputs, Vietnamese device-specific prompts, sensitivity and reduced-motion settings. Desktop no longer shows the joystick.
+
+### W02 · Desktop first person · 2026-12-12
+
+- Added optional mouse look, camera-relative movement, independent facing and a route compass. The eye camera follows vaults and floor changes.
+- Added pause on pointer-lock loss, retry and a same-round fallback to the default 45° diorama. Touch look remains scheduled for W03.
+- Extended simulation and Chrome coverage for movement, assisted throws, capture, fallback and camera clearance.
+
+### Session continuity
+
+- Added a read-only `npm run resume` command and a shared [handoff table](docs/TRACKER.md#resume-here) for interrupted work, blocked checks and transfers between agents. The game and release output are unchanged by this tool.
+
+### W01 · Route integrity · 2026-12-12
+
+- Added tests for the previous shortcut, movement through both lower floors, bidirectional pathfinding and current-floor guidance. Chrome now checks both landing positions before the receipt screen.
+- Documented the five-hour development windows and [session handoff](docs/TRACKER.md#resume-here). W01 retains the diorama camera.
+- Moved stair and escalator landings away from the next descent and EXIT on all three maps. Player movement, pursuit paths and the guide arrow now share the same route geometry.
+
 ## 2026-12-12 · 1.2.0 — Phase 2 Rigged `.glb` Character Pipeline
 
 - Implemented `AssetRegistry` in `src/assets.ts` with `GLTFLoader`, `DRACOLoader`, `SkeletonUtils.clone`, automatic `1.72m` height normalization, and `AnimationMixer` cross-fading (`Idle`, `Run`, `Vault`, `Slam`, `Slip`, `Panic`, `Stunned`, `Win`) with seamless fallback to procedural rigs.

@@ -49,20 +49,88 @@ export function modelPathForActor(id: number): string {
   return `${base}models/${prefix}-${id}.glb`;
 }
 
+export function modelPathForMetricAsset(name: string): string {
+  const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/";
+  const file = name.endsWith(".glb") ? name : `${name}.glb`;
+  return `${base}models/${file}`;
+}
+
+export interface MetricModelOptions {
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}
+
 /**
  * Phase 2 AssetRegistry: loads & caches rigged .glb models (with optional Draco compression)
  * from public/models/ and hot-swaps them onto CharacterRigs with AnimationMixer clip blending.
+ * Metric furniture, props and hand rigs use the separate metric loader without 1.72m body scaling.
  */
 export class AssetRegistry {
   private loader: GLTFLoader;
   private cache = new Map<number, Promise<GLTF | null>>();
+  private metricCache = new Map<string, Promise<GLTF | null>>();
   loadedIds = new Set<number>();
+  loadedMetricAssets = new Set<string>();
 
   constructor() {
     this.loader = new GLTFLoader();
     const draco = new DRACOLoader();
     draco.setDecoderPath("https://www.gstatic.com/draco/versioned/decoders/1.5.7/");
     this.loader.setDRACOLoader(draco);
+  }
+
+  loadMetricAsset(name: string): Promise<GLTF | null> {
+    const key = name.replace(/\.glb$/, "");
+    const existing = this.metricCache.get(key);
+    if (existing) return existing;
+    const url = modelPathForMetricAsset(key);
+    const p = new Promise<GLTF | null>((resolve) => {
+      this.loader.load(
+        url,
+        (gltf) => {
+          this.loadedMetricAssets.add(key);
+          resolve(gltf);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+    this.metricCache.set(key, p);
+    return p;
+  }
+
+  /**
+   * Attach a metric-authored GLB (furniture, prop, or skinned rig) at 1:1 metre scale
+   * with its authored pivot intact. Keeps `fallback` visible if loading fails or is cancelled.
+   */
+  async attachMetricModel(
+    target: THREE.Group,
+    name: string,
+    fallback?: THREE.Object3D,
+    opts: MetricModelOptions = {},
+  ): Promise<THREE.Group | null> {
+    const gltf = await this.loadMetricAsset(name);
+    if (!gltf || !target.parent) return null;
+
+    const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
+    model.name = `glb:${name.replace(/\.glb$/, "")}`;
+    model.scale.set(opts.scaleX ?? 1, opts.scaleY ?? 1, opts.scaleZ ?? 1);
+
+    const cast = opts.castShadow ?? true;
+    const receive = opts.receiveShadow ?? true;
+    model.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = cast;
+        obj.receiveShadow = receive;
+      }
+    });
+
+    if (fallback) fallback.visible = false;
+    target.add(model);
+    return model;
   }
 
   private loadTemplate(id: number): Promise<GLTF | null> {
