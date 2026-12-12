@@ -13,6 +13,7 @@ import {
   events,
   clubBills,
   dailyChallenge,
+  propLabels,
   type Sim3DFX,
 } from "./sim3d";
 import { dist2D } from "./nav3d";
@@ -263,6 +264,7 @@ function lobby() {
       "Luật xù bill 3D",
       `<p>Xuất phát ở <b>Tầng 3 (VIP)</b>, chạy qua cầu thang xuống <b>Tầng 2 (Karaoke)</b> rồi tới cửa kính <b>EXIT</b> ở <b>Tầng 1 (Sảnh)</b> trong 90 giây.</p>
        <p><b>WASD / Mũi tên / Cần ảo</b>: Di chuyển<br>
+       <b>F / Chuột trái / Đập-Ném</b>: Quánh lộn đẩy lùi, nhặt & ném xô bia / đĩa trái cây / shisha / khăn lạnh, đập vỡ bàn kính VIP, cầu dao điện & dàn loa!<br>
        <b>Shift / V / Nhảy</b>: Nhảy vượt ghế sofa, bàn kính, dây nhung (Parkour)<br>
        <b>E</b>: Đóng sập cửa 3D chặn truy đuổi 2,2s hoặc nhờ chị em hỗ trợ<br>
        <b>Space</b>: Tung chiêu đại gia (đạt chuỗi ×2 sẽ sạc lại chiêu 1 lần!)</p>${mixer()}`,
@@ -304,8 +306,13 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "KeyV")
     round.vault();
   if (e.code === "KeyE") round.interact();
+  if (e.code === "KeyF") round.brawlOrThrow();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
+$("#game").addEventListener("pointerdown", (e) => {
+  if (!inGame || paused || e.button !== 0) return;
+  round.brawlOrThrow();
+});
 
 function spawnOverlayFX(list: Sim3DFX[]) {
   const layer = document.querySelector<HTMLElement>("#fxLayer");
@@ -436,6 +443,7 @@ function start(map?: number, seed?: number, dailyFlag = false) {
     <div id="fxLayer"></div>
     <div id="top">
       <div id="stats"></div>
+      <div id="damageBill"></div>
       ${btn("sound", muted ? "🔇" : "🔊")}
       ${btn("pause", "Ⅱ")}
     </div>
@@ -444,6 +452,7 @@ function start(map?: number, seed?: number, dailyFlag = false) {
     <div id="call" hidden>Mẹ gọi video… ${btn("reject", "Từ chối")}</div>
     <div id="stick"><i></i></div>
     <div class="actions">
+      ${btn("brawl", "Đập · F")}
       ${btn("vault", "Nhảy · Shift")}
       ${btn("use", "Sập cửa · E")}
       ${btn("power", "")}
@@ -467,6 +476,10 @@ function start(map?: number, seed?: number, dailyFlag = false) {
     round.say("Mẹ gọi lại to hơn!");
   });
 
+  $("#brawl").onpointerdown = (e) => {
+    e.preventDefault();
+    if (!paused) round.brawlOrThrow();
+  };
   $("#power").onpointerdown = (e) => {
     e.preventDefault();
     if (!paused) round.skill();
@@ -518,6 +531,24 @@ function updateHud() {
   $("#stats").textContent =
     `${Math.ceil(r.clock)}s  ★ ${r.points}  ${floorNames[r.p.floor]}`;
   $("#stats").style.color = r.clock < 10 ? "#ff737b" : "#fff";
+
+  const dmgEl = $("#damageBill");
+  dmgEl.textContent = r.damageBill > 0 ? `ĐỀN BÙ +${formatBill(r.damageBill)}` : "";
+
+  const brawlBtn = $("#brawl");
+  if (r.heldProp) {
+    brawlBtn.textContent = `Ném ${propLabels[r.heldProp.kind]} · F`;
+    brawlBtn.classList.add("lit");
+    brawlBtn.style.opacity = "1";
+  } else if (r.nearProp) {
+    brawlBtn.textContent = `Nhặt ${propLabels[r.nearProp.kind]} · F`;
+    brawlBtn.classList.add("lit");
+    brawlBtn.style.opacity = "1";
+  } else {
+    brawlBtn.textContent = "Đập / Xô · F";
+    brawlBtn.classList.toggle("lit", r.t >= r.meleeCd);
+    brawlBtn.style.opacity = r.t >= r.meleeCd ? "1" : "0.5";
+  }
 
   const chainEl = $("#chain");
   chainEl.textContent = r.combo
@@ -609,14 +640,15 @@ async function exportReceipt(
   g.fillText(title.toUpperCase(), 0, 8);
   g.restore();
 
+  const totalBill = clubBills[r.map] + r.damageBill;
   const rows: [string, string][] = [
     ["Đại gia", names[hero]],
     ["Hóa đơn gốc", formatBill(clubBills[r.map])],
-    ["Số dư ví", "47.000Đ"],
+    ["Tiền đền bù đập quán", formatBill(r.damageBill)],
+    ["TỔNG BILL XÙ", formatBill(totalBill)],
     ["Trạng thái", win ? `THOÁT TRONG ${Math.round(r.t)}s` : r.reason],
-    ["Số lần Parkour (Vault)", `${r.vaults} lần`],
-    ["Số lần Sập cửa", `${r.slams} lần`],
-    ["Dép tổ ong", r.missingShoe ? "Mất 1 chiếc" : "Còn nguyên đôi"],
+    ["Parkour / Sập cửa", `${r.vaults} nhảy · ${r.slams} sập cửa`],
+    ["Quánh lộn / Ném đồ", `${r.meleeCount} đập · ${r.throwCount} ném · ${r.brokenTables} bàn vỡ`],
     ["Thưởng thoát", `+${bonus} đ`],
   ];
   g.font = "800 22px 'Be Vietnam Pro', sans-serif";
@@ -707,7 +739,8 @@ function finish() {
     <article>
       <b>${Math.ceil(r.clock)}s còn lại</b> · ${mapNames[r.map]}${isDailyRun ? " · ★ Bill Hôm Nay" : ""} · ${Math.round(r.t)}s<br>
       ${win ? "Đã thoát khỏi Tầng 1" : r.reason} · <b>${r.points} điểm</b><br>
-      Parkour: ${r.vaults} lần · Sập cửa: ${r.slams} lần<hr>
+      Bill xù: <b>${formatBill(clubBills[r.map] + r.damageBill)}</b>${r.damageBill > 0 ? ` (Đền bù +${formatBill(r.damageBill)})` : ""}<br>
+      Parkour: ${r.vaults} · Sập cửa: ${r.slams} · Đập/Ném: ${r.meleeCount + r.throwCount} · Vỡ bàn: ${r.brokenTables}<hr>
       <small>${incident || "Cả nhóm còn đúng 47.000đ!"}</small>
     </article>
     ${unlock.length ? `<p class="unlock">★ ${unlock.join(" • ")}</p>` : ""}

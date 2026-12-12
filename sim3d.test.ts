@@ -162,4 +162,105 @@ describe("KTV 3D Simulation", () => {
     expect(r.end).toBe("win");
     expect(r.points).toBeGreaterThan(1000);
   });
+
+  it("melee shoves pursuer into a VIP glass table, shattering it and adding damage bill", () => {
+    const r = new Round3D(0, 0, 21);
+    const table = r.level.obstacles.find((o) => o.floor === 2 && o.kind === "table")!;
+    // Place manager just south of the table and player south of manager facing north (-z)
+    r.enemies[0].floor = 2;
+    r.enemies[0].x = table.x + 1;
+    r.enemies[0].z = table.z + 1.1;
+    r.p.floor = 2;
+    r.p.x = table.x + 1;
+    r.p.z = table.z + 2.3;
+    r.p.yaw = Math.PI;
+
+    expect(r.melee()).toBe(true);
+    expect(r.meleeCount).toBe(1);
+    expect(r.enemies[0].until).toBeGreaterThan(r.t);
+    // Tick knockback into the glass table
+    tick(r, 15);
+    expect(table.broken).toBe(true);
+    expect(r.brokenTables).toBe(1);
+    expect(r.damageBill).toBeGreaterThanOrEqual(5_000_000);
+    // Broken table cell is now walkable
+    expect(r.level.cells.get(`2:${table.x + 1}:${table.z}`)).toBeUndefined();
+  });
+
+  it("picking up and throwing shisha creates smoke cloud that hides player from guard", () => {
+    const r = new Round3D(0, 0, 22);
+    const shisha = r.props.find((pr) => pr.floor === 1 && pr.kind === "shisha")!;
+    r.p.floor = 1;
+    r.p.x = shisha.x;
+    r.p.z = shisha.z + 0.5;
+    r.p.yaw = Math.PI;
+
+    expect(r.brawlOrThrow()).toBe(true); // picks up shisha
+    expect(r.heldProp).toBe(shisha);
+    expect(r.brawlOrThrow()).toBe(true); // throws shisha
+    expect(r.heldProp).toBeNull();
+    expect(r.throwCount).toBe(1);
+
+    // Let projectile land
+    tick(r, 40);
+    expect(shisha.state).toBe("broken");
+    const smoke = r.hazards.find((h) => h.kind === "smoke");
+    expect(smoke).toBeDefined();
+    expect(r.damageBill).toBeGreaterThanOrEqual(3_500_000);
+
+    // Guard cannot see player inside smoke cloud
+    const guard = r.enemies[1];
+    guard.active = true;
+    guard.floor = 1;
+    guard.x = smoke!.x;
+    guard.z = smoke!.z + 3;
+    guard.yaw = Math.PI;
+    r.p.x = smoke!.x;
+    r.p.z = smoke!.z;
+    expect(r.guardSees(guard, r.p)).toBe(false);
+  });
+
+  it("hitting Nhi Xe Đẩy launches a runaway trolley and adds damage bill", () => {
+    const r = new Round3D(1, 0, 23);
+    // Place Nhi Xe Đẩy (id 6) right in front of player
+    const nhi = r.cast[0];
+    nhi.id = 6;
+    nhi.floor = 2;
+    nhi.x = 10;
+    nhi.z = 19;
+    nhi.used = false;
+    r.p.floor = 2;
+    r.p.x = 10;
+    r.p.z = 20.1;
+    r.p.yaw = Math.PI;
+
+    expect(r.melee()).toBe(true);
+    expect(nhi.used).toBe(true);
+    expect(nhi.panicUntil).toBeGreaterThan(r.t);
+    expect(r.trolleys.length).toBe(1);
+    expect(r.damageBill).toBeGreaterThanOrEqual(1_000_000);
+  });
+
+  it("hitting breaker cuts floor lights and hitting speaker stuns nearby pursuers", () => {
+    const r = new Round3D(0, 0, 24);
+    const brk = r.level.devices.find((d) => d.floor === 2 && d.kind === "breaker")!;
+    r.p.floor = 2;
+    r.p.x = brk.x + 1;
+    r.p.z = brk.z;
+    expect(r.melee()).toBe(true);
+    expect(brk.used).toBe(true);
+    expect(r.isBlackout).toBe(true);
+
+    const spk = r.level.devices.find((d) => d.floor === 2 && d.kind === "speaker")!;
+    r.meleeCd = 0;
+    r.p.x = spk.x - 1;
+    r.p.z = spk.z;
+    r.enemies[0].floor = 2;
+    r.enemies[0].x = spk.x - 2;
+    r.enemies[0].z = spk.z;
+    r.enemies[0].until = 0;
+    expect(r.melee()).toBe(true);
+    expect(spk.used).toBe(true);
+    expect(r.enemies[0].until).toBeGreaterThan(r.t + 1.5);
+  });
 });

@@ -10,9 +10,11 @@ test("3D WebGL lobby, play, vault, door slam, pause and restart", async ({
 }) => {
   test.setTimeout(45000);
   const errors: string[] = [];
+  const glbOk: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("response", (r) => {
     if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
+    if (r.url().endsWith(".glb") && r.status() === 200) glbOk.push(r.url());
   });
 
   await page.goto(process.env.KTV3D_URL || "http://localhost:5173/");
@@ -27,6 +29,10 @@ test("3D WebGL lobby, play, vault, door slam, pause and restart", async ({
   // Start game
   await page.click("#start");
   await expect(page.locator("#stats")).toContainText("Tầng 3 · VIP");
+  await expect(page.locator("#brawl")).toBeVisible();
+
+  // Trigger melee/brawl action
+  await page.keyboard.press("KeyF");
 
   // Activate skill
   await page.keyboard.press("Space");
@@ -52,5 +58,6 @@ test("3D WebGL lobby, play, vault, door slam, pause and restart", async ({
     await expect(page.locator("#start")).toBeVisible();
   }
 
+  expect(glbOk.length).toBeGreaterThanOrEqual(3);
   expect(errors).toEqual([]);
 });

@@ -409,6 +409,20 @@ export class KTVAudio {
       [0, 0.07, 0.14].forEach((d, i) =>
         p(420 - i * 55, d, 0.06, 0.11, "triangle"),
       );
+    } else if (name === "slap") {
+      p(190, 0, 0.09, 0.24, "square", 75);
+      p(1200, 0, 0.07, 0.22, "noise");
+    } else if (name === "glass") {
+      p(2600, 0, 0.14, 0.22, "noise");
+      [0, 0.04, 0.09].forEach((d, i) =>
+        p(1900 + i * 380, d, 0.08, 0.14, "triangle", 1100),
+      );
+    } else if (name === "smoke") {
+      p(950, 0, 0.36, 0.18, "noise");
+      p(260, 0, 0.14, 0.14, "sine", 120);
+    } else if (name === "breaker") {
+      p(140, 0, 0.12, 0.28, "sawtooth", 50);
+      p(1600, 0.05, 0.16, 0.16, "noise");
     } else return;
     if (
       this.music &&

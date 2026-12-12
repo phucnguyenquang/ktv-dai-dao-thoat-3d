@@ -1,8 +1,22 @@
 import * as THREE from "three";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
+
+export type AnimState =
+  | "Idle"
+  | "Run"
+  | "Vault"
+  | "Slam"
+  | "Slip"
+  | "Panic"
+  | "Stunned"
+  | "Win";
 
 export interface CharacterRig {
   root: THREE.Group;
   body: THREE.Group;
+  fallbackGroup: THREE.Group;
   head: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
@@ -12,6 +26,152 @@ export interface CharacterRig {
   apron: THREE.Mesh;
   ring: THREE.Mesh;
   stunStars: THREE.Group;
+  glbLoaded: boolean;
+  mixer?: THREE.AnimationMixer;
+  actions?: Map<AnimState, THREE.AnimationAction>;
+  currentAnim?: AnimState;
+}
+
+const CLIP_ALIASES: Record<AnimState, string[]> = {
+  Idle: ["idle", "stand", "breath"],
+  Run: ["run", "sprint", "walk", "jog"],
+  Vault: ["vault", "jump", "leap"],
+  Slam: ["slam", "punch", "attack", "shove", "hit"],
+  Slip: ["slip", "fall", "trip"],
+  Panic: ["panic", "flee", "scared", "run"],
+  Stunned: ["stunned", "dizzy", "daze", "idle"],
+  Win: ["win", "victory", "cheer", "idle"],
+};
+
+export function modelPathForActor(id: number): string {
+  const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/";
+  const prefix = id < 3 ? "hero" : id >= 9 ? "enemy" : "npc";
+  return `${base}models/${prefix}-${id}.glb`;
+}
+
+/**
+ * Phase 2 AssetRegistry: loads & caches rigged .glb models (with optional Draco compression)
+ * from public/models/ and hot-swaps them onto CharacterRigs with AnimationMixer clip blending.
+ */
+export class AssetRegistry {
+  private loader: GLTFLoader;
+  private cache = new Map<number, Promise<GLTF | null>>();
+  loadedIds = new Set<number>();
+
+  constructor() {
+    this.loader = new GLTFLoader();
+    const draco = new DRACOLoader();
+    draco.setDecoderPath("https://www.gstatic.com/draco/versioned/decoders/1.5.7/");
+    this.loader.setDRACOLoader(draco);
+  }
+
+  private loadTemplate(id: number): Promise<GLTF | null> {
+    const existing = this.cache.get(id);
+    if (existing) return existing;
+    const url = modelPathForActor(id);
+    const p = new Promise<GLTF | null>((resolve) => {
+      this.loader.load(
+        url,
+        (gltf) => {
+          this.loadedIds.add(id);
+          resolve(gltf);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+    this.cache.set(id, p);
+    return p;
+  }
+
+  async attachModel(rig: CharacterRig, id: number): Promise<boolean> {
+    const gltf = await this.loadTemplate(id);
+    if (!gltf) return false;
+
+    const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
+    // Normalize scale to ~1.72m human height and seat feet at y = 0
+    const box = new THREE.Box3().setFromObject(model);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    if (size.y > 0.05) {
+      const scale = 1.72 / size.y;
+      model.scale.setScalar(scale);
+      const scaledBox = new THREE.Box3().setFromObject(model);
+      model.position.y -= scaledBox.min.y;
+    }
+
+    model.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = new Map<AnimState, THREE.AnimationAction>();
+    const clips = gltf.animations ?? [];
+    for (const state of Object.keys(CLIP_ALIASES) as AnimState[]) {
+      const wanted = CLIP_ALIASES[state];
+      const clip =
+        clips.find((c) => c.name.toLowerCase() === state.toLowerCase()) ||
+        clips.find((c) => wanted.some((w) => c.name.toLowerCase().includes(w)));
+      if (clip) {
+        const action = mixer.clipAction(clip);
+        if (state === "Vault" || state === "Slam") {
+          action.setLoop(THREE.LoopOnce, 1);
+          action.clampWhenFinished = true;
+        }
+        actions.set(state, action);
+      }
+    }
+
+    rig.fallbackGroup.visible = false;
+    rig.body.add(model);
+    rig.mixer = mixer;
+    rig.actions = actions;
+    rig.glbLoaded = true;
+
+    const idle = actions.get("Idle");
+    if (idle) {
+      idle.reset().play();
+      rig.currentAnim = "Idle";
+    }
+    return true;
+  }
+}
+
+export const assetRegistry = new AssetRegistry();
+
+export function updateRigAnimation(
+  rig: CharacterRig,
+  state: AnimState,
+  dt: number,
+  moving: boolean,
+  t: number,
+  actorId: number,
+  reducedMotion: boolean,
+) {
+  if (rig.glbLoaded && rig.mixer && rig.actions) {
+    if (rig.currentAnim !== state) {
+      const next = rig.actions.get(state) ?? rig.actions.get("Idle");
+      const prev = rig.currentAnim ? rig.actions.get(rig.currentAnim) : undefined;
+      if (next && next !== prev) {
+        prev?.fadeOut(0.14);
+        next.reset().fadeIn(0.14).play();
+      }
+      rig.currentAnim = state;
+    }
+    rig.mixer.update(reducedMotion ? 0 : dt);
+    return;
+  }
+
+  // Procedural fallback animation while GLB loads or if unavailable
+  const stride = moving && !reducedMotion ? Math.sin(t * 14 + actorId) * 0.65 : 0;
+  rig.leftLeg.rotation.x = stride;
+  rig.rightLeg.rotation.x = -stride;
+  rig.leftArm.rotation.x = state === "Slam" && !reducedMotion ? -0.8 : -stride * 0.8;
+  rig.rightArm.rotation.x = state === "Slam" && !reducedMotion ? -2.2 : stride * 0.8;
+  rig.body.position.y = moving && !reducedMotion ? Math.abs(Math.sin(t * 14)) * 0.08 : 0;
 }
 
 const outfitColors = [
@@ -36,6 +196,8 @@ const outfitColors = [
 export function createCharacterRig(id: number): CharacterRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  body.add(fallbackGroup);
   root.add(body);
 
   const isHero = id < 3;
@@ -107,7 +269,7 @@ export function createCharacterRig(id: number): CharacterRig {
   };
   const l = makeLeg(-0.13);
   const r = makeLeg(0.13);
-  body.add(l.leg, r.leg);
+  fallbackGroup.add(l.leg, r.leg);
 
   // Torso
   const torso = new THREE.Mesh(
@@ -116,7 +278,7 @@ export function createCharacterRig(id: number): CharacterRig {
   );
   torso.position.y = 1.08;
   torso.castShadow = true;
-  body.add(torso);
+  fallbackGroup.add(torso);
 
   // Gold chain for heroes
   if (isHero) {
@@ -126,7 +288,7 @@ export function createCharacterRig(id: number): CharacterRig {
     );
     chain.position.set(0, 1.24, 0.14);
     chain.rotation.x = Math.PI / 2.6;
-    body.add(chain);
+    fallbackGroup.add(chain);
   }
 
   // Disguise apron (hidden unless active)
@@ -156,7 +318,7 @@ export function createCharacterRig(id: number): CharacterRig {
   };
   const leftArm = makeArm(-0.29);
   const rightArm = makeArm(0.29);
-  body.add(leftArm, rightArm);
+  fallbackGroup.add(leftArm, rightArm);
 
   // Signature hand props
   if (id === 9 || id === 11) {
@@ -219,7 +381,7 @@ export function createCharacterRig(id: number): CharacterRig {
     shades.position.set(0, 0.02, 0.18);
     head.add(shades);
   }
-  body.add(head);
+  fallbackGroup.add(head);
 
   // Orbiting dizzy stars when stunned
   const stunStars = new THREE.Group();
@@ -238,6 +400,7 @@ export function createCharacterRig(id: number): CharacterRig {
   return {
     root,
     body,
+    fallbackGroup,
     head,
     leftArm,
     rightArm,
@@ -247,6 +410,7 @@ export function createCharacterRig(id: number): CharacterRig {
     apron,
     ring,
     stunStars,
+    glbLoaded: false,
   };
 }
 

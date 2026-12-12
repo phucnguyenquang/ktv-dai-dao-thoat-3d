@@ -4,6 +4,7 @@ export const FLOOR_HEIGHT = 4.2;
 export const FLOORS = 3; // 2 = Tầng 3 (VIP), 1 = Tầng 2 (Karaoke & Bar), 0 = Tầng 1 (Sảnh & EXIT)
 
 export type ObstacleKind = "wall" | "sofa" | "table" | "bar" | "rope" | "pillar";
+export type EnvDeviceKind = "breaker" | "speaker";
 
 export interface Obstacle3D {
   id: string;
@@ -15,6 +16,16 @@ export interface Obstacle3D {
   height: number;
   kind: ObstacleKind;
   vaultable: boolean;
+  broken?: boolean;
+}
+
+export interface EnvDevice3D {
+  id: string;
+  floor: number;
+  x: number;
+  z: number;
+  kind: EnvDeviceKind;
+  used: boolean;
 }
 
 export interface Door3D {
@@ -45,6 +56,7 @@ export interface Level3D {
   obstacles: Obstacle3D[];
   doors: Door3D[];
   stairs: StairLink[];
+  devices: EnvDevice3D[];
   /** Quick lookup: key = cellKey(floor, x, z) -> obstacle kind */
   cells: Map<string, Obstacle3D>;
   doorCells: Map<string, Door3D>;
@@ -259,11 +271,21 @@ export function buildLevel3D(map: number): Level3D {
     }
   }
 
+  const devices: EnvDevice3D[] = [
+    { id: "brk_2", floor: 2, x: 1, z: 14, kind: "breaker", used: false },
+    { id: "spk_2", floor: 2, x: 18, z: 12, kind: "speaker", used: false },
+    { id: "brk_1", floor: 1, x: 1, z: 12, kind: "breaker", used: false },
+    { id: "spk_1", floor: 1, x: 18, z: 12, kind: "speaker", used: false },
+    { id: "brk_0", floor: 0, x: 1, z: 11, kind: "breaker", used: false },
+    { id: "spk_0", floor: 0, x: 18, z: 11, kind: "speaker", used: false },
+  ];
+
   return {
     map: m,
     obstacles: cleanObstacles,
     doors,
     stairs,
+    devices,
     cells,
     doorCells,
     start: { floor: 2, x: 10, z: 21 },

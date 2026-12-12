@@ -63,6 +63,14 @@ const copy = {
   end2: "Thoát bill, dính lịch trực Tết.|Quẹt thẻ không được, quẹt công được.|Mai đi sớm mở cửa nha em!|Vừa ra cửa đã được thêm vào nhóm ca đêm.",
   end3: "Còn 3.736 cái ly nữa là hết nợ.|Khách VIP chuyển qua bồn VIP.|Chén đầu tay. Sự nghiệp bắt đầu.|Từ giọng ca vàng đến bàn tay nhăn.",
   end4: "Phòng tự gia hạn. Tình bạn thì không.|Quán tặng thêm giờ, ai mượn vậy?|Bạn bè về hết, máy vẫn chấm 100.|Sáng rồi. Em tính thêm điểm tâm nhé?",
+  brawl:
+    "Thành Long nhập hồn giữa phòng VIP!|Đập trước tính tiền sau!|Bàn kính này hơi giòn nha quán!|Quán gì mà đồ đạc mong manh quá!",
+  npc_hit:
+    "Ủa em xin lỗi, tay anh hơi dài!|Nhỡ tay trúng đào, bill tăng vùn vụt!|Chạy đi em ơi, anh trả góp sau!|Đang vội quá không kịp né!",
+  breaker:
+    "Cúp cầu dao xong thấy tương lai sáng hẳn!|Tiết kiệm điện cho quán nha sếp!|Tối thui mới hợp người ví mỏng!",
+  speaker:
+    "Rú một phát bay cả nóc KTV!|Loa này bass căng mà hơi dễ nổ!|Xin phép mượn dàn loa làm vũ khí!",
 };
 export type Cue = keyof typeof copy;
 export const dialogueCount = new Set(

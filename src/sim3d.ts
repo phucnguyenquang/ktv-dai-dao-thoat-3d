@@ -5,6 +5,7 @@ import {
   GRID_D,
   GRID_W,
   type Door3D,
+  type EnvDevice3D,
   type Level3D,
   type Obstacle3D,
 } from "./level3d";
@@ -92,6 +93,63 @@ export function dailyChallenge(date = new Date()) {
   return { key, seed, map: seed % 3 };
 }
 
+export type PropKind = "beer_bucket" | "fruit_tray" | "shisha" | "towel_basket";
+
+export const propLabels: Record<PropKind, string> = {
+  beer_bucket: "Xô đá bia",
+  fruit_tray: "Đĩa trái cây",
+  shisha: "Bình Shisha",
+  towel_basket: "Giỏ khăn lạnh",
+};
+
+export const propCosts: Record<PropKind, number> = {
+  beer_bucket: 1_200_000,
+  fruit_tray: 2_000_000,
+  shisha: 3_500_000,
+  towel_basket: 800_000,
+};
+
+export interface Prop3D {
+  id: string;
+  kind: PropKind;
+  floor: number;
+  x: number;
+  z: number;
+  state: "ground" | "held" | "thrown" | "broken";
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  startT: number;
+  endT: number;
+  yOffset: number;
+}
+
+export interface Hazard3D {
+  id: string;
+  kind: "puddle" | "smoke";
+  floor: number;
+  x: number;
+  z: number;
+  radius: number;
+  until: number;
+}
+
+export interface Trolley3D {
+  id: string;
+  floor: number;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  until: number;
+}
+
+export interface DamageEntry {
+  label: string;
+  cost: number;
+}
+
 export type Sim3DFX =
   | { kind: "popup"; floor: number; x: number; z: number; text: string; color: string }
   | { kind: "bubble"; actorId: number; text: string; color?: string }
@@ -99,7 +157,8 @@ export type Sim3DFX =
   | { kind: "wave"; floor: number; x: number; z: number; color: number; radius: number }
   | { kind: "shake"; power: number; ms: number }
   | { kind: "hitstop"; ms: number }
-  | { kind: "door_slam"; doorId: string };
+  | { kind: "door_slam"; doorId: string }
+  | { kind: "table_break"; obstacleId: string };
 
 export interface Actor3D {
   id: number;
@@ -116,6 +175,11 @@ export interface Actor3D {
   nextPlan: number;
   home: Node3D;
   target: Node3D;
+  panicUntil: number;
+  enragedUntil: number;
+  knockVx: number;
+  knockVz: number;
+  knockUntil: number;
 }
 
 export function shuffle<T>(a: T[], random = Math.random) {
@@ -143,6 +207,11 @@ export function makeActor3D(id: number, floor: number, x: number, z: number): Ac
     nextPlan: 0,
     home,
     target: { ...home },
+    panicUntil: 0,
+    enragedUntil: 0,
+    knockVx: 0,
+    knockVz: 0,
+    knockUntil: 0,
   };
 }
 
@@ -175,12 +244,28 @@ export class Round3D {
   // 3D-specific counters & states
   vaults = 0;
   slams = 0;
+  meleeCount = 0;
+  throwCount = 0;
+  brokenTables = 0;
+  damageBill = 0;
+  damageLog: DamageEntry[] = [];
   vaultStart = 0;
   vaultEnd = 0;
   vaultFrom = { x: 0, z: 0 };
   vaultTo = { x: 0, z: 0 };
   vaultCd = 0;
   stairCooldown = 0;
+  meleeCd = 0;
+  meleeAnimUntil = 0;
+  breakerBlackoutUntil = 0;
+  breakerFloor = -1;
+  guardBlindUntil = 0;
+
+  props: Prop3D[] = [];
+  heldProp: Prop3D | null = null;
+  hazards: Hazard3D[] = [];
+  trolleys: Trolley3D[] = [];
+  private hazardSeq = 0;
 
   // Status timers
   boost = 0;
@@ -286,7 +371,57 @@ export class Round3D {
       [13, 0, 7, 5],
     ];
     this.items = itemSpecs.map(([id, f, x, z]) => makeActor3D(id, f, x, z));
+
+    // Throwable KTV props across all 3 floors
+    const propSpecs: [PropKind, number, number, number][] = [
+      // Tầng 3 VIP
+      ["beer_bucket", 2, 8, 18],
+      ["fruit_tray", 2, 11, 14],
+      ["towel_basket", 2, 6, 7],
+      ["shisha", 2, 15, 8],
+      // Tầng 2 Karaoke & Bar
+      ["beer_bucket", 1, 7, 15],
+      ["shisha", 1, 13, 15],
+      ["towel_basket", 1, 11, 8],
+      // Tầng 1 Sảnh
+      ["beer_bucket", 0, 12, 11],
+      ["towel_basket", 0, 8, 7],
+      ["shisha", 0, 11, 4],
+    ];
+    this.props = propSpecs.map(([kind, floor, x, z], idx) => ({
+      id: `prop_${idx}`,
+      kind,
+      floor,
+      x,
+      z,
+      state: "ground",
+      fromX: x,
+      fromZ: z,
+      toX: x,
+      toZ: z,
+      startT: 0,
+      endT: 0,
+      yOffset: 0,
+    }));
+
     this.updateGuide();
+  }
+
+  get isBlackout(): boolean {
+    return (
+      this.event === 0 ||
+      (this.breakerBlackoutUntil > this.t && this.breakerFloor === this.p.floor)
+    );
+  }
+
+  addDamage(label: string, cost: number, floor: number, x: number, z: number) {
+    this.damageBill += cost;
+    this.damageLog.push({ label, cost });
+    const shortM =
+      cost >= 1_000_000
+        ? `+${(cost / 1_000_000).toFixed(cost % 1_000_000 === 0 ? 0 : 1)}TR BILL`
+        : `+${Math.round(cost / 1000)}K BILL`;
+    this.emit({ kind: "popup", floor, x, z, text: shortM, color: "#ff7ae2" });
   }
 
   get worldY() {
@@ -361,6 +496,429 @@ export class Round3D {
           dist2D(n, this.p) < 2.0 &&
           hasLineOfSight3D(this.level, n, this.p, this.t),
       ) ?? null
+    );
+  }
+
+  get nearProp(): Prop3D | null {
+    if (this.heldProp) return null;
+    let best: Prop3D | null = null;
+    let bestD = 1.65;
+    for (const pr of this.props) {
+      if (pr.state !== "ground" || pr.floor !== this.p.floor) continue;
+      const d = dist2D(this.p, pr);
+      if (d < bestD) {
+        bestD = d;
+        best = pr;
+      }
+    }
+    return best;
+  }
+
+  get nearDevice(): EnvDevice3D | null {
+    let best: EnvDevice3D | null = null;
+    let bestD = 1.9;
+    for (const dev of this.level.devices) {
+      if (dev.used || dev.floor !== this.p.floor) continue;
+      const d = dist2D(this.p, dev);
+      if (d < bestD) {
+        bestD = d;
+        best = dev;
+      }
+    }
+    return best;
+  }
+
+  /** Soft auto-aim landing target when throwing a held prop */
+  getThrowTarget(): { x: number; z: number; locked: boolean } {
+    const p = this.p;
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
+    let bestScore = Infinity;
+    let bestPt: { x: number; z: number } | null = null;
+
+    const consider = (x: number, z: number, bonus: number) => {
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.4 || d > 7.5) return;
+      const dot = (dx * fx + dz * fz) / d;
+      if (dot < 0.25) return;
+      const score = d - dot * 2.2 - bonus;
+      if (score < bestScore) {
+        bestScore = score;
+        bestPt = { x, z };
+      }
+    };
+
+    for (const e of this.enemies) {
+      if (e.active && e.floor === p.floor) consider(e.x, e.z, 2.5);
+    }
+    for (const dev of this.level.devices) {
+      if (!dev.used && dev.floor === p.floor) consider(dev.x, dev.z, 1.5);
+    }
+    for (const c of this.cast) {
+      if (c.floor === p.floor && !c.used) consider(c.x, c.z, 0.5);
+    }
+    if (bestPt) return { x: (bestPt as { x: number; z: number }).x, z: (bestPt as { x: number; z: number }).z, locked: true };
+
+    // Default: throw 5.5m forward, clamped inside walls
+    const tx = Math.max(1.2, Math.min(GRID_W - 2.2, p.x + fx * 5.5));
+    const tz = Math.max(1.2, Math.min(GRID_D - 2.2, p.z + fz * 5.5));
+    return { x: tx, z: tz, locked: false };
+  }
+
+  /** Context-sensitive combat/prop button: Throw -> Pick up -> Melee Shove */
+  brawlOrThrow(): boolean {
+    if (this.end || this.vaultEnd > this.t) return false;
+    if (this.heldProp) return this.throwProp();
+    if (this.nearProp) return this.pickupProp();
+    return this.melee();
+  }
+
+  pickupProp(): boolean {
+    if (this.end || this.heldProp || this.vaultEnd > this.t) return false;
+    const pr = this.nearProp;
+    if (!pr) return false;
+    pr.state = "held";
+    this.heldProp = pr;
+    this.sound("ding");
+    this.say(`Cầm ${propLabels[pr.kind]}! Bấm F để ném!`);
+    this.emit({
+      kind: "popup",
+      floor: this.p.floor,
+      x: pr.x,
+      z: pr.z,
+      text: `NHẶT ${propLabels[pr.kind].toUpperCase()}`,
+      color: "#ffdf45",
+    });
+    return true;
+  }
+
+  throwProp(): boolean {
+    if (this.end || !this.heldProp || this.vaultEnd > this.t) return false;
+    const pr = this.heldProp;
+    this.heldProp = null;
+    this.apron = 0;
+    const target = this.getThrowTarget();
+    const d = Math.hypot(target.x - this.p.x, target.z - this.p.z);
+    const flight = Math.max(0.24, Math.min(0.54, d / 11));
+    pr.state = "thrown";
+    pr.floor = this.p.floor;
+    pr.fromX = this.p.x;
+    pr.fromZ = this.p.z;
+    pr.x = this.p.x;
+    pr.z = this.p.z;
+    pr.toX = target.x;
+    pr.toZ = target.z;
+    pr.startT = this.t;
+    pr.endT = this.t + flight;
+    pr.yOffset = 1.1;
+    this.p.yaw = Math.atan2(target.x - this.p.x, target.z - this.p.z);
+    this.meleeAnimUntil = this.t + 0.24;
+    this.throwCount++;
+    this.sound("vault");
+    this.emit({
+      kind: "bubble",
+      actorId: this.hero,
+      text: "NÉ RA!!",
+      color: "#ffdf45",
+    });
+    return true;
+  }
+
+  melee(): boolean {
+    if (this.end || this.vaultEnd > this.t || this.t < this.meleeCd) return false;
+    this.meleeCd = this.t + 0.68;
+    this.meleeAnimUntil = this.t + 0.28;
+    this.apron = 0;
+    this.meleeCount++;
+    this.sound("slap");
+
+    const p = this.p;
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
+    const moveName = ["ĐÁ TRƯỢT!", "VẢ MICRO!", "QUẤT TIỀN!"][this.hero] ?? "ĐẬP!";
+    this.emit({
+      kind: "wave",
+      floor: p.floor,
+      x: p.x + fx * 0.65,
+      z: p.z + fz * 0.65,
+      color: 0xffdf45,
+      radius: 1.45,
+    });
+
+    let hitSomething = false;
+
+    // 1. Hit nearby pursuers
+    for (const e of this.enemies) {
+      if (!e.active || e.floor !== p.floor) continue;
+      const d = dist2D(p, e);
+      if (d < 1.9) {
+        const dx = d > 0.05 ? (e.x - p.x) / d : fx;
+        const dz = d > 0.05 ? (e.z - p.z) / d : fz;
+        this.hitEnemy(e, dx, dz, 0.95, 6.8, moveName);
+        hitSomething = true;
+      }
+    }
+
+    // 2. Hit nearby friendly NPCs (Đào / nhân viên)
+    for (const n of this.cast) {
+      if (n.floor !== p.floor || n.panicUntil > this.t) continue;
+      const d = dist2D(p, n);
+      if (d < 1.8) {
+        const dx = d > 0.05 ? (n.x - p.x) / d : fx;
+        const dz = d > 0.05 ? (n.z - p.z) / d : fz;
+        this.hitFriendlyNPC(n, dx, dz);
+        hitSomething = true;
+      }
+    }
+
+    // 3. Hit nearby environment devices (breaker / speaker)
+    const dev = this.nearDevice;
+    if (dev) {
+      this.triggerDevice(dev);
+      hitSomething = true;
+    }
+
+    // 4. Smash glass VIP table directly in front
+    const checkX = Math.round(p.x + fx * 1.15);
+    const checkZ = Math.round(p.z + fz * 1.15);
+    const frontObs = this.level.cells.get(cellKey(p.floor, checkX, checkZ));
+    if (frontObs && frontObs.kind === "table" && !frontObs.broken) {
+      this.breakTable(frontObs);
+      hitSomething = true;
+    }
+
+    if (hitSomething) {
+      this.emit({ kind: "hitstop", ms: 50 });
+      this.emit({ kind: "shake", power: 0.009, ms: 160 });
+    }
+    return true;
+  }
+
+  breakTable(obs: Obstacle3D): boolean {
+    if (obs.kind !== "table" || obs.broken) return false;
+    obs.broken = true;
+    obs.vaultable = false;
+    for (let ix = obs.x; ix < obs.x + obs.w; ix++) {
+      for (let iz = obs.z; iz < obs.z + obs.d; iz++) {
+        const k = cellKey(obs.floor, ix, iz);
+        if (this.level.cells.get(k) === obs) this.level.cells.delete(k);
+      }
+    }
+    this.brokenTables++;
+    this.points += 150;
+    this.guideKey = "";
+    this.sound("glass");
+    const cx = obs.x + (obs.w - 1) / 2;
+    const cz = obs.z + (obs.d - 1) / 2;
+    this.addDamage("Vỡ bàn kính VIP", 5_000_000, obs.floor, cx, cz);
+    this.emit({ kind: "table_break", obstacleId: obs.id });
+    this.emit({ kind: "burst", floor: obs.floor, x: cx, z: cz, color: 0xa6f4ff, count: 18 });
+    this.emit({ kind: "shake", power: 0.011, ms: 200 });
+    this.say("VỠ BÀN KÍNH VIP! +5.000.000Đ!");
+    this.cue("brawl");
+    return true;
+  }
+
+  triggerDevice(dev: EnvDevice3D): boolean {
+    if (dev.used) return false;
+    dev.used = true;
+    if (dev.kind === "breaker") {
+      this.breakerBlackoutUntil = this.t + 6.0;
+      this.breakerFloor = dev.floor;
+      this.points += 120;
+      this.sound("breaker");
+      this.addDamage("Đập cầu dao điện", 3_000_000, dev.floor, dev.x, dev.z);
+      this.emit({ kind: "burst", floor: dev.floor, x: dev.x, z: dev.z, color: 0xffe46b, count: 16 });
+      this.emit({ kind: "shake", power: 0.01, ms: 180 });
+      this.say("CÚP CẦU DAO! Chạy trong bóng tối 6s!");
+      this.cue("breaker");
+    } else {
+      // Speaker feedback screech: stuns everyone on same floor within 4m
+      this.points += 150;
+      this.sound("feedback");
+      this.addDamage("Nổ dàn loa KTV", 8_000_000, dev.floor, dev.x, dev.z);
+      this.emit({ kind: "wave", floor: dev.floor, x: dev.x, z: dev.z, color: 0xff52b8, radius: 4.2 });
+      this.emit({ kind: "shake", power: 0.012, ms: 220 });
+      for (const e of this.enemies) {
+        if (e.active && e.floor === dev.floor && dist2D(e, dev) < 4.2) {
+          e.until = Math.max(e.until, this.t + 2.2);
+          e.nextPlan = 0;
+          this.emit({ kind: "bubble", actorId: e.id, text: "Ái! Thủng màng nhĩ!!", color: "#ff5c77" });
+        }
+      }
+      this.say("RÚ MICRO DÀN LOA! Choáng diện rộng!");
+      this.cue("speaker");
+    }
+    return true;
+  }
+
+  private hitEnemy(
+    e: Actor3D,
+    dirX: number,
+    dirZ: number,
+    stunSec: number,
+    knockSpeed: number,
+    label: string,
+  ) {
+    e.until = Math.max(e.until, this.t + stunSec);
+    e.nextPlan = 0;
+    e.knockVx = dirX * knockSpeed;
+    e.knockVz = dirZ * knockSpeed;
+    e.knockUntil = this.t + 0.28;
+    this.points += 75;
+    this.emit({ kind: "popup", floor: e.floor, x: e.x, z: e.z, text: label, color: "#ffdf45" });
+    this.emit({ kind: "burst", floor: e.floor, x: e.x, z: e.z, color: 0xffdf45, count: 10 });
+
+    if (e.id === 9) {
+      // Manager gets enraged after stun wears off
+      e.enragedUntil = Math.max(e.enragedUntil, e.until + 4.0);
+      this.emit({ kind: "bubble", actorId: e.id, text: "Đền quán cho tao!!", color: "#ff5c77" });
+    } else if (e.id === 10) {
+      this.emit({ kind: "bubble", actorId: e.id, text: "Ái! Rớt dùi cui rồi!", color: "#ffdf45" });
+    } else if (e.id === 11) {
+      // Accountant bursts receipts into the air
+      this.points += 50;
+      this.emit({ kind: "burst", floor: e.floor, x: e.x, z: e.z, color: 0xfff5d6, count: 18 });
+      this.emit({ kind: "bubble", actorId: e.id, text: "Bay hết hóa đơn rồi!!", color: "#fff1c2" });
+    }
+    this.cue("brawl");
+  }
+
+  private hitFriendlyNPC(n: Actor3D, dirX: number, dirZ: number) {
+    n.used = true;
+    n.panicUntil = this.t + 5.5;
+    n.knockVx = dirX * 4.5;
+    n.knockVz = dirZ * 4.5;
+    n.knockUntil = this.t + 0.22;
+    this.sound("slap");
+    this.addDamage(`Va trúng ${names[n.id]}`, 1_000_000, n.floor, n.x, n.z);
+
+    const panicLines: Record<number, string> = {
+      3: "Á! Rớt dép xịn em rồi!",
+      4: "Đang live! Khách đập quán kìa!!",
+      5: "Á á á! Lạc tông luôn rồi!",
+      6: "Trời ơi xe đẩy trôi rồi!!",
+      7: "Trừ lương bây giờ!",
+      8: "Ghi thêm 1 triệu tiền giật mình!",
+    };
+    const msg = panicLines[n.id] ?? "Á! Đụng em rồi!";
+    this.emit({ kind: "bubble", actorId: n.id, text: msg, color: "#ff9ac5" });
+    this.say(`${names[n.id]}: “${msg}”`);
+    this.cue("npc_hit");
+
+    // My Livestream (id 4) enrages Manager!
+    if (n.id === 4 && this.enemies[0]) {
+      this.enemies[0].enragedUntil = Math.max(this.enemies[0].enragedUntil, this.t + 5.0);
+    }
+    // Nhi Xe Đẩy (id 6) launches a runaway service trolley down the hall!
+    if (n.id === 6) {
+      this.sound("trolley");
+      this.trolleys.push({
+        id: `tr_${this.hazardSeq++}`,
+        floor: n.floor,
+        x: n.x,
+        z: n.z,
+        vx: dirX * 8.5,
+        vz: dirZ * 8.5,
+        until: this.t + 2.2,
+      });
+      this.emit({
+        kind: "popup",
+        floor: n.floor,
+        x: n.x,
+        z: n.z,
+        text: "XE ĐẨY ỦI TỚI!",
+        color: "#63fcff",
+      });
+    }
+  }
+
+  private resolvePropImpact(pr: Prop3D) {
+    pr.state = "broken";
+    pr.yOffset = 0;
+    const cost = propCosts[pr.kind];
+    this.addDamage(`Vỡ ${propLabels[pr.kind]}`, cost, pr.floor, pr.x, pr.z);
+    this.emit({ kind: "shake", power: 0.009, ms: 160 });
+
+    const dirX = pr.toX - pr.fromX;
+    const dirZ = pr.toZ - pr.fromZ;
+    const len = Math.max(0.01, Math.hypot(dirX, dirZ));
+    const nx = dirX / len;
+    const nz = dirZ / len;
+
+    const colorMap: Record<PropKind, number> = {
+      beer_bucket: 0x72e9ff,
+      fruit_tray: 0xff6c8e,
+      shisha: 0xd9c2ff,
+      towel_basket: 0xffffff,
+    };
+    this.emit({ kind: "burst", floor: pr.floor, x: pr.x, z: pr.z, color: colorMap[pr.kind], count: 16 });
+    this.sound(pr.kind === "shisha" ? "smoke" : pr.kind === "towel_basket" ? "slap" : "glass");
+
+    // Spawn floor hazard
+    if (pr.kind === "beer_bucket" || pr.kind === "fruit_tray") {
+      this.hazards.push({
+        id: `hz_${this.hazardSeq++}`,
+        kind: "puddle",
+        floor: pr.floor,
+        x: pr.x,
+        z: pr.z,
+        radius: 1.45,
+        until: this.t + 6.0,
+      });
+    } else if (pr.kind === "shisha") {
+      this.hazards.push({
+        id: `hz_${this.hazardSeq++}`,
+        kind: "smoke",
+        floor: pr.floor,
+        x: pr.x,
+        z: pr.z,
+        radius: 3.2,
+        until: this.t + 5.2,
+      });
+      this.emit({ kind: "wave", floor: pr.floor, x: pr.x, z: pr.z, color: 0xd9c2ff, radius: 3.2 });
+      this.say("KHÓI SHISHA MÙ MỊT! Tàng hình 5s!");
+    }
+
+    // Impact enemies within 1.7m
+    for (const e of this.enemies) {
+      if (!e.active || e.floor !== pr.floor) continue;
+      if (dist2D(e, pr) < 1.7) {
+        const stun = pr.kind === "beer_bucket" ? 2.2 : pr.kind === "fruit_tray" ? 2.0 : 1.8;
+        this.hitEnemy(e, nx, nz, stun, 5.5, `${propLabels[pr.kind].toUpperCase()}!`);
+        if (e.id === 10 && (pr.kind === "towel_basket" || pr.kind === "shisha")) {
+          this.guardBlindUntil = Math.max(this.guardBlindUntil, this.t + 2.8);
+          this.emit({ kind: "bubble", actorId: e.id, text: "Tối thui! Ai tắt đèn pin?!", color: "#ffdf45" });
+        }
+      }
+    }
+
+    // Impact friendly NPCs within 1.5m
+    for (const n of this.cast) {
+      if (n.floor === pr.floor && n.panicUntil <= this.t && dist2D(n, pr) < 1.5) {
+        this.hitFriendlyNPC(n, nx, nz);
+      }
+    }
+
+    // Impact environment devices within 1.6m
+    for (const dev of this.level.devices) {
+      if (!dev.used && dev.floor === pr.floor && dist2D(dev, pr) < 1.6) {
+        this.triggerDevice(dev);
+      }
+    }
+
+    // Impact glass table at landing cell
+    const hitObs = this.level.cells.get(cellKey(pr.floor, Math.round(pr.x), Math.round(pr.z)));
+    if (hitObs && hitObs.kind === "table" && !hitObs.broken) {
+      this.breakTable(hitObs);
+    }
+  }
+
+  private inSmoke(pos: Node3D): boolean {
+    return this.hazards.some(
+      (h) => h.kind === "smoke" && h.until > this.t && h.floor === pos.floor && dist2D(h, pos) < h.radius,
     );
   }
 
@@ -557,6 +1115,7 @@ export class Round3D {
 
   guardSees(e: Actor3D, p: Node3D): boolean {
     if (!e.active || e.until > this.t || e.floor !== p.floor) return false;
+    if (this.guardBlindUntil > this.t || this.inSmoke(p) || this.inSmoke(e)) return false;
     const dx = p.x - e.x,
       dz = p.z - e.z;
     const d = Math.hypot(dx, dz);
@@ -840,17 +1399,126 @@ export class Round3D {
       }
     }
 
+    // Update held prop & thrown props parabolic flight
+    if (this.heldProp) {
+      this.heldProp.floor = p.floor;
+      this.heldProp.x = p.x + Math.sin(p.yaw) * 0.45;
+      this.heldProp.z = p.z + Math.cos(p.yaw) * 0.45;
+      this.heldProp.yOffset = 1.05 + p.yOffset;
+    }
+    for (const pr of this.props) {
+      if (pr.state !== "thrown") continue;
+      const dur = Math.max(0.01, pr.endT - pr.startT);
+      const prog = Math.min(1, (t - pr.startT) / dur);
+      pr.x = pr.fromX + (pr.toX - pr.fromX) * prog;
+      pr.z = pr.fromZ + (pr.toZ - pr.fromZ) * prog;
+      pr.yOffset = 0.25 + Math.sin(prog * Math.PI) * 1.45;
+      // Early impact if hitting a solid wall or glass table mid-flight
+      const obs = this.level.cells.get(cellKey(pr.floor, Math.round(pr.x), Math.round(pr.z)));
+      if (prog >= 1 || (obs && (obs.kind === "wall" || (obs.kind === "table" && !obs.broken)))) {
+        this.resolvePropImpact(pr);
+      }
+    }
+
+    // Expire floor hazards (puddles, smoke)
+    this.hazards = this.hazards.filter((h) => h.until > t);
+
+    // Update runaway service trolleys (from Nhi Xe Đẩy)
+    for (let i = this.trolleys.length - 1; i >= 0; i--) {
+      const tr = this.trolleys[i];
+      if (tr.until <= t) {
+        this.trolleys.splice(i, 1);
+        continue;
+      }
+      const nx = tr.x + tr.vx * dt;
+      const nz = tr.z + tr.vz * dt;
+      const hitObs = this.level.cells.get(cellKey(tr.floor, Math.round(nx), Math.round(nz)));
+      if (hitObs) {
+        if (hitObs.kind === "table" && !hitObs.broken) this.breakTable(hitObs);
+        this.emit({ kind: "burst", floor: tr.floor, x: tr.x, z: tr.z, color: 0xffdf45, count: 10 });
+        this.trolleys.splice(i, 1);
+        continue;
+      }
+      tr.x = nx;
+      tr.z = nz;
+      for (const e of this.enemies) {
+        if (e.active && e.floor === tr.floor && dist2D(e, tr) < 1.05 && e.until <= t) {
+          const sp = Math.max(0.01, Math.hypot(tr.vx, tr.vz));
+          this.hitEnemy(e, tr.vx / sp, tr.vz / sp, 2.4, 6.5, "ỦI BAY!");
+        }
+      }
+    }
+
+    // Panicking friendly NPCs (Đào running around after being bumped/hit)
+    for (const n of this.cast) {
+      if (n.knockUntil > t) {
+        this.moveActor(n, n.knockVx * dt, n.knockVz * dt);
+        continue;
+      }
+      if (n.panicUntil > t) {
+        const ang = Math.sin(t * 2.5 + n.id * 1.7) * Math.PI;
+        this.moveActor(n, Math.sin(ang) * 2.9 * dt, Math.cos(ang) * 2.9 * dt);
+        // Panicking NPC physically bumps & slows pursuers!
+        for (const e of this.enemies) {
+          if (e.active && e.floor === n.floor && e.until <= t && dist2D(e, n) < 0.95) {
+            e.until = Math.max(e.until, t + 0.85);
+            this.emit({ kind: "bubble", actorId: e.id, text: "Tránh ra coi!!", color: "#ff9ac5" });
+          }
+        }
+      } else {
+        n.moving = false;
+      }
+    }
+
     // Pursuer AI across all 3 floors
     const remix = this.event === 4 ? 1.25 : 1;
     for (const [i, e] of this.enemies.entries()) {
       e.active = e.active || this.clock <= [100, 60, 30][i];
       e.moving = false;
-      if (!e.active || e.until > t || this.event === 5 || this.event === 11)
+      if (!e.active) continue;
+
+      // Knockback physics (runs even while stunned; smashing into a glass table shatters it!)
+      if (e.knockUntil > t) {
+        const nx = e.x + e.knockVx * dt;
+        const nz = e.z + e.knockVz * dt;
+        const hitObs = this.level.cells.get(cellKey(e.floor, Math.round(nx), Math.round(nz)));
+        if (hitObs && hitObs.kind === "table" && !hitObs.broken) {
+          this.breakTable(hitObs);
+          e.until = Math.max(e.until, t + 2.5);
+          e.knockUntil = 0;
+          this.emit({ kind: "hitstop", ms: 65 });
+          this.emit({ kind: "bubble", actorId: e.id, text: "Ái! Vỡ bàn VIP rồi!!", color: "#ff5c77" });
+        } else if (!isCellWalkable(this.level, e.floor, Math.round(nx), Math.round(nz), t, false)) {
+          e.until = Math.max(e.until, t + 0.4);
+          e.knockUntil = 0;
+        } else {
+          e.x = nx;
+          e.z = nz;
+        }
+        continue;
+      }
+
+      if (e.until > t || this.event === 5 || this.event === 11)
         continue;
 
+      // Slip on beer/fruit puddle hazard
+      const slipped = this.hazards.some(
+        (h) => h.kind === "puddle" && h.floor === e.floor && dist2D(h, e) < h.radius,
+      );
+      if (slipped) {
+        e.until = Math.max(e.until, t + 1.35);
+        e.nextPlan = 0;
+        this.sound("slipper");
+        this.emit({ kind: "popup", floor: e.floor, x: e.x, z: e.z, text: "TRƯỢT TÉ!", color: "#72e9ff" });
+        this.emit({ kind: "bubble", actorId: e.id, text: "Ái chà trơn quá!!", color: "#72e9ff" });
+        continue;
+      }
+
+      const playerInSmoke = this.inSmoke(p);
       const visible =
+        !playerInSmoke &&
         e.floor === p.floor &&
-        dist2D(p, e) < (this.event === 0 ? 4 : 11) &&
+        dist2D(p, e) < (this.isBlackout ? 4 : 11) &&
         hasLineOfSight3D(this.level, p, e, t);
 
       if (t >= e.nextPlan) {
@@ -929,9 +1597,11 @@ export class Round3D {
         } else {
           const d = dist2D(nextNode, e);
           const lunge = i === 0 && this.bossLungeUntil > t ? 1.22 : 1;
+          const rage = e.enragedUntil > t ? 1.12 : 1;
           const speed =
             [3.05, 3.2, 2.4][i] *
             lunge *
+            rage *
             remix *
             (this.event === 8 ? 0.6 : 1);
           const stalledByPaper =

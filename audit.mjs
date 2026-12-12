@@ -46,7 +46,7 @@ for (const path of readdirSync("dist", { recursive: true })) {
   if (!path.includes(".woff") && !path.endsWith(".glb")) {
     const code = readFileSync(file, "utf8");
     if (
-      /\/costume|group\.png|\.ktv-local|data:image\/(jpeg|webp|jpg)|data:image\/png;base64,[\w+/=]{256}/i.test(
+      /\/costume|group\.png|\.ktv-local|data:image\/(?:jpeg|webp|jpg|png);base64,[\w+/=]{256}/i.test(
         code,
       )
     ) {

@@ -236,6 +236,16 @@ footer {
   border-radius: 8px;
   font-size: 13px;
 }
+#damageBill {
+  background: rgba(112, 18, 66, 0.9);
+  border: 2px solid #ff6bb5;
+  color: #ffe3f2;
+  border-radius: 12px;
+  padding: 6px 11px;
+  font-size: clamp(11px, 1.6vw, 14px);
+  white-space: nowrap;
+}
+#damageBill:empty,
 #chain:empty,
 #toast:empty {
   display: none;
@@ -293,6 +303,11 @@ footer {
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+}
+#brawl.lit {
+  border-color: #ffdf45;
+  color: #ffdf45;
+  box-shadow: 0 4px 0 #0d061c, 0 0 16px #ffdf4588;
 }
 #vault.lit {
   border-color: #63fcff;

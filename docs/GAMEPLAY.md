@@ -12,6 +12,16 @@ Phúc, Gà and Bon have 47,000đ between them and an 18,680,000đ–48,680,000đ
 ## Controls & 3D Mechanics
 
 - **Move**: `WASD` / Arrow keys / virtual joystick.
+- **Brawl / Grab & Throw (`F` / Left-Click / Đập-Ném button)**:
+  - **Melee Shove / Slap**: Staggers nearby pursuers (`0.95s`) with knockback. Knocking a pursuer into a VIP glass table shatters it (`+5,000,000Đ` damage bill, `2.5s` stun, opens a walkable shortcut).
+  - **Grab & Throw KTV Props** (with soft auto-aim & floor reticle):
+    - **Xô đá bia** (`1.2M Đ`): `2.2s` stun + `6s` slippery ice-water puddle.
+    - **Đĩa trái cây** (`2.0M Đ`): `2.0s` stun + `6s` slippery puddle.
+    - **Bình Shisha** (`3.5M Đ`): `1.8s` stun + `5.2s` 3D smoke cloud blocking pursuer sight & Guard flashlight.
+    - **Giỏ khăn lạnh** (`0.8M Đ`): `1.8s` stun + blinds Guard flashlight for `2.8s`.
+  - **Friendly NPC (Đào) Reactions**: Hitting/throwing at friendly NPCs forfeits their assist, adds `+1,000,000Đ` to the damage bill, and makes them panic-run (bumping and stalling pursuers). Hitting **My Livestream** enrages the Manager; hitting **Nhi Xe Đẩy** launches a runaway service trolley that bowls over pursuers (`2.4s` stun).
+  - **Destructible & Interactive Environment**: Smash VIP glass tables (`+5M Đ`), strike **Tủ cầu dao điện** (1/floor, `+3M Đ`) to trigger a `6s` floor blackout, or smash **Dàn loa KTV** (1/floor, `+8M Đ`) for a `4.2m` mic-feedback stun wave (`2.2s`).
+  - **Dynamic Damage Bill**: All broken props, tables, devices and NPC mishaps accumulate into `damageBill`, displayed live on the HUD and totaled on the exported thermal receipt PNG.
 - **Vault (`Shift` / `V` / Nhảy button)**: When adjacent to a low obstacle (`sofa`, `table`, `rope`, height ≤ 0.9m), leap over it in a 0.42s parabolic arc with a brief speed boost. Pursuers must route around.
 - **Slam Door / Interact (`E` / Context button)**:
   - Near an open hinged 3D door: **slam it shut** (`slammed`), knocking back adjacent pursuers and locking the door for **2.2 seconds** while pursuers rattle it open.

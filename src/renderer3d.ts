@@ -15,11 +15,14 @@ import {
   type ClubMaterials,
 } from "./materials";
 import {
+  assetRegistry,
   createCharacterRig,
   createPickupMesh,
+  updateRigAnimation,
+  type AnimState,
   type CharacterRig,
 } from "./assets";
-import type { Actor3D, Round3D, Sim3DFX } from "./sim3d";
+import type { Actor3D, Prop3D, Round3D, Sim3DFX } from "./sim3d";
 
 interface WallEntry {
   mesh: THREE.Mesh;
@@ -57,7 +60,14 @@ export class ClubRenderer3D {
   private floorGroups: THREE.Group[] = [];
   private wallEntries: WallEntry[] = [];
   private doorPivots = new Map<string, THREE.Group>();
+  private tableGroups = new Map<string, THREE.Group>();
+  private deviceGroups = new Map<string, THREE.Group>();
+  private propMeshes = new Map<string, THREE.Group>();
+  private hazardMeshes = new Map<string, THREE.Group>();
+  private trolleyMeshes = new Map<string, THREE.Group>();
+  private aimReticle!: THREE.Mesh;
   private actorRigs = new Map<Actor3D, CharacterRig>();
+  private lobbyRigs: CharacterRig[] = [];
   private itemMeshes = new Map<Actor3D, THREE.Group>();
   private capMeshes: THREE.Group[] = [];
   private droppedShoeMesh!: THREE.Mesh;
@@ -211,10 +221,13 @@ export class ClubRenderer3D {
     this.worldGroup.add(table);
 
     // 3 hero rigs standing in the VIP suite
+    this.lobbyRigs = [];
     for (let i = 0; i < 3; i++) {
       const rig = createCharacterRig(i);
       rig.root.position.set((i - 1) * 1.9, 0, -0.2);
       this.worldGroup.add(rig.root);
+      this.lobbyRigs.push(rig);
+      void assetRegistry.attachModel(rig, i);
     }
 
     const pt = new THREE.PointLight(0xff52b8, 8, 18);
@@ -226,6 +239,9 @@ export class ClubRenderer3D {
 
   renderLobby(dt: number) {
     this.lobbyAngle += dt * 0.22;
+    for (let i = 0; i < this.lobbyRigs.length; i++) {
+      updateRigAnimation(this.lobbyRigs[i], "Idle", dt, false, this.lobbyAngle, i, this.reducedMotion);
+    }
     const x = Math.sin(this.lobbyAngle) * 2.5;
     this.camera.position.set(x, 5.2, 8.5);
     this.camera.lookAt(0, 1.2, -2.5);
@@ -240,7 +256,13 @@ export class ClubRenderer3D {
     this.floorGroups = [];
     this.wallEntries = [];
     this.doorPivots.clear();
+    this.tableGroups.clear();
+    this.deviceGroups.clear();
+    this.propMeshes.clear();
+    this.hazardMeshes.clear();
+    this.trolleyMeshes.clear();
     this.actorRigs.clear();
+    this.lobbyRigs = [];
     this.itemMeshes.clear();
     this.capMeshes = [];
     this.particles = [];
@@ -354,6 +376,7 @@ export class ClubRenderer3D {
         trim.position.set(cx, 0.84, cz - 0.32);
         fg.add(base, back, trim);
       } else if (o.kind === "table") {
+        const tg = new THREE.Group();
         const top = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.12, 0.08, o.d - 0.14),
           m.glass,
@@ -365,7 +388,9 @@ export class ClubRenderer3D {
         );
         leg.position.set(cx, 0.27, cz);
         leg.castShadow = true;
-        fg.add(top, leg);
+        tg.add(top, leg);
+        fg.add(tg);
+        this.tableGroups.set(o.id, tg);
       } else if (o.kind === "bar") {
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.05, o.height, o.d - 0.05),
@@ -410,6 +435,67 @@ export class ClubRenderer3D {
     for (const d of round.level.doors) {
       this.addDoorMesh(d, m);
     }
+
+    // Interactive Environment Devices (Electrical Breakers & KTV Speakers)
+    for (const dev of round.level.devices) {
+      const fg = this.floorGroups[dev.floor];
+      const g = new THREE.Group();
+      g.position.set(dev.x, 0, dev.z);
+      if (dev.kind === "breaker") {
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(0.45, 0.72, 0.26),
+          new THREE.MeshStandardMaterial({ color: 0x3b4458, roughness: 0.4, metalness: 0.6 }),
+        );
+        box.position.y = 1.45;
+        box.castShadow = true;
+        const led = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.16, 0.28),
+          new THREE.MeshStandardMaterial({ color: 0xffdf45, emissive: 0xffc82b, emissiveIntensity: 1.5 }),
+        );
+        led.position.y = 1.55;
+        g.add(box, led);
+      } else {
+        const cab = new THREE.Mesh(
+          new THREE.BoxGeometry(0.62, 1.25, 0.52),
+          new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.5, metalness: 0.3 }),
+        );
+        cab.position.y = 0.625;
+        cab.castShadow = true;
+        const woofer = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16),
+          new THREE.MeshStandardMaterial({ color: 0xff4ea6, emissive: 0xff2a95, emissiveIntensity: 1.1 }),
+        );
+        woofer.rotation.x = Math.PI / 2;
+        woofer.position.set(0, 0.82, 0.26);
+        const woofer2 = woofer.clone();
+        woofer2.position.y = 0.38;
+        g.add(cab, woofer, woofer2);
+      }
+      fg.add(g);
+      this.deviceGroups.set(dev.id, g);
+    }
+
+    // Throwable KTV Props
+    for (const pr of round.props) {
+      const pm = this.createPropMesh(pr);
+      pm.position.set(pr.x, pr.floor * FLOOR_HEIGHT + 0.32, pr.z);
+      this.worldGroup.add(pm);
+      this.propMeshes.set(pr.id, pm);
+    }
+
+    // Throw target reticle
+    this.aimReticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.58, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xffdf45,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    this.aimReticle.rotation.x = -Math.PI / 2;
+    this.aimReticle.visible = false;
+    this.worldGroup.add(this.aimReticle);
 
     // Stairs & Escalators
     for (const st of round.level.stairs) {
@@ -495,11 +581,12 @@ export class ClubRenderer3D {
     this.lureGroup.visible = false;
     this.worldGroup.add(this.lureGroup);
 
-    // Actors (Hero, Pursuers, NPCs)
+    // Actors (Hero, Pursuers, NPCs) — attach Phase 2 rigged GLB models via AssetRegistry
     for (const a of [round.p, ...round.enemies, ...round.cast]) {
       const rig = createCharacterRig(a.id);
       this.worldGroup.add(rig.root);
       this.actorRigs.set(a, rig);
+      void assetRegistry.attachModel(rig, a.id);
     }
 
     // Snap camera immediately to hero on Floor 2
@@ -531,9 +618,71 @@ export class ClubRenderer3D {
     this.doorPivots.set(d.id, pivot);
   }
 
+  private createPropMesh(pr: Prop3D): THREE.Group {
+    const g = new THREE.Group();
+    if (pr.kind === "beer_bucket") {
+      const bucket = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.18, 0.36, 12),
+        new THREE.MeshStandardMaterial({ color: 0xc9d7e8, roughness: 0.25, metalness: 0.85 }),
+      );
+      const bottle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.06, 0.34, 8),
+        new THREE.MeshStandardMaterial({ color: 0x3bd46b, emissive: 0x166832, emissiveIntensity: 0.4, roughness: 0.15 }),
+      );
+      bottle.position.set(0.06, 0.18, 0);
+      bottle.rotation.z = -0.2;
+      g.add(bucket, bottle);
+    } else if (pr.kind === "fruit_tray") {
+      const plate = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.26, 0.08, 14),
+        new THREE.MeshStandardMaterial({ color: 0xf0c96a, roughness: 0.3, metalness: 0.7 }),
+      );
+      const melon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xff5a7a, emissive: 0x70152a, emissiveIntensity: 0.35 }),
+      );
+      melon.position.set(0, 0.12, 0);
+      g.add(plate, melon);
+    } else if (pr.kind === "shisha") {
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.22, 0.36, 12),
+        new THREE.MeshStandardMaterial({ color: 0x9b5de5, emissive: 0x5c24a8, emissiveIntensity: 0.5, roughness: 0.2 }),
+      );
+      const stem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.04, 0.35, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf4c857, metalness: 0.85, roughness: 0.2 }),
+      );
+      stem.position.y = 0.28;
+      g.add(base, stem);
+    } else {
+      const basket = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 0.22, 0.28),
+        new THREE.MeshStandardMaterial({ color: 0xfff5e4, emissive: 0x554433, emissiveIntensity: 0.25, roughness: 0.7 }),
+      );
+      g.add(basket);
+    }
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.32, 0.4, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xffdf45,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.65,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = -0.26;
+    ring.name = "propRing";
+    g.add(ring);
+    return g;
+  }
+
   spawnFX(list: Sim3DFX[]) {
     for (const ev of list) {
-      if (ev.kind === "shake" && !this.reducedMotion) {
+      if (ev.kind === "table_break") {
+        const tg = this.tableGroups.get(ev.obstacleId);
+        if (tg) tg.visible = false;
+      } else if (ev.kind === "shake" && !this.reducedMotion) {
         this.shakeTimer = Math.max(this.shakeTimer, ev.ms / 1000);
         this.shakePower = Math.max(this.shakePower, ev.power * 35);
       } else if (ev.kind === "burst" && !this.reducedMotion) {
@@ -617,8 +766,8 @@ export class ClubRenderer3D {
       piv.rotation.y = d.angle + rattle;
     }
 
-    // 4. Blackout ("Cúp điện") vs Normal PBR Lighting
-    const blackout = round.event === 0;
+    // 4. Blackout ("Cúp điện" / Electrical Breaker) vs Normal PBR Lighting
+    const blackout = round.isBlackout;
     this.ambientLight.intensity = blackout ? 0.08 : 0.95;
     this.dirLight.intensity = blackout ? 0.04 : 1.45;
     this.floorLights.forEach((l, f) => {
@@ -638,7 +787,11 @@ export class ClubRenderer3D {
     // Guard 3D SpotLight flashlight
     const guard = round.enemies[1];
     const showGuardLight =
-      guard && guard.active && guard.until <= t && guard.floor === p.floor;
+      guard &&
+      guard.active &&
+      guard.until <= t &&
+      round.guardBlindUntil <= t &&
+      guard.floor === p.floor;
     this.guardSpot.visible = showGuardLight;
     if (showGuardLight) {
       const gy = guard.floor * FLOOR_HEIGHT + 1.25;
@@ -653,7 +806,7 @@ export class ClubRenderer3D {
       );
     }
 
-    // 5. Actors animation & positioning
+    // 5. Actors animation & positioning (GLB AnimationMixer or procedural fallback)
     for (const [a, rig] of this.actorRigs) {
       const show = a.active && a.floor <= p.floor;
       rig.root.visible = show;
@@ -661,33 +814,160 @@ export class ClubRenderer3D {
       rig.root.position.set(a.x, a.floor * FLOOR_HEIGHT + a.yOffset, a.z);
       rig.root.rotation.y = a.yaw;
 
-      const stride =
-        a.moving && !this.reducedMotion ? Math.sin(t * 14 + a.id) * 0.65 : 0;
-      rig.leftLeg.rotation.x = stride;
-      rig.rightLeg.rotation.x = -stride;
-      rig.leftArm.rotation.x = -stride * 0.8;
-      rig.rightArm.rotation.x = stride * 0.8;
-      rig.body.position.y =
-        a.moving && !this.reducedMotion ? Math.abs(Math.sin(t * 14)) * 0.08 : 0;
+      const stunned = a.id >= 9 && a.until > t;
+      let anim: AnimState = a.moving ? "Run" : "Idle";
+      if (a === p) {
+        if (round.vaultEnd > t) anim = "Vault";
+        else if (round.slide > t) anim = "Slip";
+        else if (round.meleeAnimUntil > t) anim = "Slam";
+      } else if (stunned) {
+        anim = "Stunned";
+      } else if (a.id >= 3 && a.id <= 8 && a.panicUntil > t) {
+        anim = "Panic";
+      }
+
+      updateRigAnimation(rig, anim, dt, a.moving, t, a.id, this.reducedMotion);
 
       if (a === p) {
         rig.rightShoe.visible = !round.missingShoe;
         rig.apron.visible = round.apron > t;
         rig.body.rotation.z =
-          round.slide > t
+          !rig.glbLoaded && round.slide > t
             ? 0.9
             : round.missingShoe && a.moving && !this.reducedMotion
               ? Math.sin(t * 14) * 0.12
               : 0;
       }
 
-      const stunned = a.id >= 9 && a.until > t;
       rig.stunStars.visible = stunned;
       if (stunned) rig.stunStars.rotation.y = t * 5;
       if (a.id >= 3 && a.id <= 8) {
         rig.root.scale.setScalar(a.used ? 0.88 : 1);
-        rig.ring.visible = !a.used;
+        rig.ring.visible = !a.used && a.panicUntil <= t;
       }
+    }
+
+    // 5b. Environment Devices (dim when used), Props, Aim Reticle, Hazards & Trolleys
+    for (const dev of round.level.devices) {
+      const g = this.deviceGroups.get(dev.id);
+      if (g) {
+        g.scale.setScalar(dev.used ? 0.82 : 1);
+        g.rotation.z = dev.used ? 0.18 : 0;
+      }
+    }
+
+    for (const pr of round.props) {
+      const pm = this.propMeshes.get(pr.id);
+      if (!pm) continue;
+      const show = pr.state !== "broken" && pr.floor <= p.floor;
+      pm.visible = show;
+      if (!show) continue;
+      const ring = pm.getObjectByName("propRing");
+      if (ring) ring.visible = pr.state === "ground";
+      if (pr.state === "ground") {
+        const bob = this.reducedMotion ? 0 : Math.sin(t * 3.5 + pr.x) * 0.06;
+        pm.position.set(pr.x, pr.floor * FLOOR_HEIGHT + 0.3 + bob, pr.z);
+        pm.rotation.set(0, t * 1.1, 0);
+      } else if (pr.state === "held") {
+        pm.position.set(pr.x, pr.floor * FLOOR_HEIGHT + pr.yOffset, pr.z);
+        pm.rotation.set(0, p.yaw, 0);
+      } else if (pr.state === "thrown") {
+        pm.position.set(pr.x, pr.floor * FLOOR_HEIGHT + pr.yOffset, pr.z);
+        pm.rotation.x += dt * 12;
+        pm.rotation.y += dt * 8;
+      }
+    }
+
+    if (round.heldProp) {
+      const aim = round.getThrowTarget();
+      this.aimReticle.visible = true;
+      this.aimReticle.position.set(aim.x, p.floor * FLOOR_HEIGHT + 0.08, aim.z);
+      (this.aimReticle.material as THREE.MeshBasicMaterial).color.setHex(
+        aim.locked ? 0xff4e88 : 0xffdf45,
+      );
+      this.aimReticle.scale.setScalar(1 + Math.sin(t * 10) * 0.1);
+    } else {
+      this.aimReticle.visible = false;
+    }
+
+    // Sync Hazards (puddles & 3D smoke clouds)
+    const activeHazIds = new Set(round.hazards.map((h) => h.id));
+    for (const [id, mesh] of this.hazardMeshes) {
+      if (!activeHazIds.has(id)) {
+        this.worldGroup.remove(mesh);
+        this.hazardMeshes.delete(id);
+      }
+    }
+    for (const h of round.hazards) {
+      let hm = this.hazardMeshes.get(h.id);
+      if (!hm) {
+        hm = new THREE.Group();
+        if (h.kind === "puddle") {
+          const disc = new THREE.Mesh(
+            new THREE.CylinderGeometry(h.radius, h.radius, 0.03, 20),
+            new THREE.MeshStandardMaterial({
+              color: 0x5be3ff,
+              emissive: 0x1b7fa3,
+              emissiveIntensity: 0.45,
+              roughness: 0.08,
+              transparent: true,
+              opacity: 0.72,
+            }),
+          );
+          disc.position.y = 0.02;
+          hm.add(disc);
+        } else {
+          // Billowing translucent shisha smoke cloud
+          const smMat = new THREE.MeshStandardMaterial({
+            color: 0xdcc7ff,
+            emissive: 0x6f42b8,
+            emissiveIntensity: 0.35,
+            transparent: true,
+            opacity: 0.48,
+            roughness: 0.9,
+          });
+          for (let k = 0; k < 5; k++) {
+            const ang = (k / 5) * Math.PI * 2;
+            const puff = new THREE.Mesh(new THREE.SphereGeometry(0.95, 10, 8), smMat);
+            puff.position.set(Math.cos(ang) * 0.9, 0.85 + (k % 2) * 0.35, Math.sin(ang) * 0.9);
+            hm.add(puff);
+          }
+        }
+        this.worldGroup.add(hm);
+        this.hazardMeshes.set(h.id, hm);
+      }
+      hm.visible = h.floor <= p.floor;
+      hm.position.set(h.x, h.floor * FLOOR_HEIGHT, h.z);
+      if (h.kind === "smoke" && !this.reducedMotion) {
+        hm.rotation.y = t * 0.6;
+      }
+    }
+
+    // Sync Runaway Trolleys
+    const activeTrIds = new Set(round.trolleys.map((tr) => tr.id));
+    for (const [id, mesh] of this.trolleyMeshes) {
+      if (!activeTrIds.has(id)) {
+        this.worldGroup.remove(mesh);
+        this.trolleyMeshes.delete(id);
+      }
+    }
+    for (const tr of round.trolleys) {
+      let tm = this.trolleyMeshes.get(tr.id);
+      if (!tm) {
+        tm = new THREE.Group();
+        const cart = new THREE.Mesh(
+          new THREE.BoxGeometry(0.7, 0.65, 0.95),
+          new THREE.MeshStandardMaterial({ color: 0xe6c36e, metalness: 0.75, roughness: 0.25 }),
+        );
+        cart.position.y = 0.45;
+        cart.castShadow = true;
+        tm.add(cart);
+        this.worldGroup.add(tm);
+        this.trolleyMeshes.set(tr.id, tm);
+      }
+      tm.visible = tr.floor <= p.floor;
+      tm.position.set(tr.x, tr.floor * FLOOR_HEIGHT, tr.z);
+      tm.rotation.y = Math.atan2(tr.vx, tr.vz);
     }
 
     // 6. Pickups, Caps, Slipper, Guide Arrow, Traps
