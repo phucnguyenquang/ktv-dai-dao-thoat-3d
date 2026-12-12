@@ -1,0 +1,411 @@
+* {
+  box-sizing: border-box;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+:root {
+  color: #fff4de;
+  background: #090616;
+  font: 800 16px "Be Vietnam Pro", sans-serif;
+  user-select: none;
+  --display: Bungee, "Be Vietnam Pro", sans-serif;
+  --yellow: #ffda39;
+  --ink: #1b0b2d;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+}
+#game,
+main,
+#lobby,
+#hud,
+.cover,
+#fxLayer,
+#vignette {
+  position: fixed;
+  inset: 0;
+}
+#game {
+  z-index: 0;
+}
+main {
+  z-index: 2;
+  pointer-events: none;
+}
+main * {
+  pointer-events: auto;
+}
+#fxLayer,
+#vignette {
+  pointer-events: none !important;
+}
+button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: rgba(28, 16, 52, 0.85);
+  backdrop-filter: blur(8px);
+  border: 2px solid #9d6ed4;
+  border-radius: 16px;
+  min-width: 46px;
+  min-height: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  box-shadow: 0 4px 0 #0d061c;
+  transition: transform 0.14s, filter 0.14s;
+}
+button:hover {
+  filter: brightness(1.15);
+  transform: translateY(-2px);
+}
+button:active {
+  transform: translateY(2px);
+}
+[hidden] {
+  display: none !important;
+}
+
+/* Lobby overlay on top of live 3D VIP room */
+#lobby {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom));
+  background: linear-gradient(
+    rgba(9, 6, 22, 0.72) 0%,
+    rgba(9, 6, 22, 0.15) 45%,
+    rgba(9, 6, 22, 0.88) 100%
+  );
+  text-align: center;
+}
+nav {
+  width: min(96vw, 1100px);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+aside {
+  display: flex;
+  gap: 10px;
+}
+header {
+  transform: rotate(-2deg);
+}
+header i {
+  display: inline-block;
+  font-style: normal;
+  font-family: var(--display);
+  background: #e62b7a;
+  border: 2px solid #ff9ac5;
+  padding: 3px 16px;
+  border-radius: 999px;
+  font-size: clamp(11px, 1.8vw, 16px);
+  box-shadow: 0 0 18px #ff2a9599;
+}
+h1 {
+  font-family: var(--display);
+  font-weight: 400;
+  margin: 6px 0;
+  font-size: clamp(28px, 6vw, 64px);
+  color: var(--yellow);
+  -webkit-text-stroke: 0.12em var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 6px #fa721b;
+}
+header strong {
+  display: inline-block;
+  background: #fff4cd;
+  color: #3a143e;
+  padding: 4px 14px;
+  border-radius: 4px;
+  font-size: clamp(11px, 1.3vw, 15px);
+}
+.trio {
+  display: flex;
+  gap: 12px;
+  width: min(94vw, 680px);
+}
+.pick {
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px;
+}
+.pick b {
+  font-family: var(--display);
+  font-size: clamp(16px, 2.4vw, 24px);
+}
+.pick span {
+  font-size: clamp(11px, 1.3vw, 13px);
+  opacity: 0.9;
+}
+.pick[aria-pressed="true"] {
+  background: var(--yellow);
+  color: var(--ink);
+  border-color: #fff6ba;
+  box-shadow: 0 5px #e67326;
+}
+footer {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.venues {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.venue {
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: 13px;
+  border-radius: 999px;
+}
+.venue[aria-pressed="true"] {
+  background: var(--yellow);
+  color: var(--ink);
+  border-color: #fff4b8;
+}
+.venue.daily {
+  border-color: #ff6ab5;
+  color: #ffd3eb;
+}
+.venue.daily[aria-pressed="true"] {
+  background: linear-gradient(90deg, #ff5aa5, #ffcf40);
+  color: var(--ink);
+}
+#desc {
+  font-size: clamp(12px, 1.4vw, 15px);
+  color: #ffcbe2;
+  text-shadow: 0 2px 4px #000;
+}
+#desc span {
+  color: #fff;
+  margin-left: 8px;
+}
+.go {
+  font: 400 clamp(17px, 2.8vh, 28px) var(--display);
+  color: var(--ink);
+  background: linear-gradient(#ffe975, #ffc51d);
+  border: 3px solid #fff0a1;
+  box-shadow: 0 5px #e8722a, 0 0 28px #ff941855;
+  padding: 10px 28px;
+}
+
+/* In-game HUD */
+#hud {
+  pointer-events: none;
+}
+#hud button,
+#hud #stick,
+#hud #call,
+#hud #pauseLayer {
+  pointer-events: auto;
+}
+#top {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 14px;
+  right: 14px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+#stats {
+  margin-right: auto;
+  background: rgba(16, 9, 34, 0.82);
+  backdrop-filter: blur(8px);
+  border: 2px solid #7f59b8;
+  border-radius: 14px;
+  padding: 8px 14px;
+  font-size: clamp(13px, 2vw, 17px);
+}
+#chain {
+  position: absolute;
+  top: max(68px, calc(env(safe-area-inset-top) + 56px));
+  right: 14px;
+  background: rgba(79, 25, 87, 0.9);
+  color: #ffe895;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+#chain:empty,
+#toast:empty {
+  display: none;
+}
+#toast {
+  position: absolute;
+  top: max(74px, 11vh);
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(20, 10, 42, 0.9);
+  border: 2px solid #c37eff;
+  padding: 8px 16px;
+  border-radius: 14px;
+  font-size: clamp(13px, 2vw, 16px);
+  text-align: center;
+  max-width: min(86vw, 480px);
+}
+#call {
+  position: absolute;
+  top: 22vh;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #231040;
+  border: 3px solid #5ff6ff;
+  border-radius: 18px;
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#stick {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(25, 14, 48, 0.55);
+  border: 2px solid rgba(185, 134, 240, 0.6);
+  display: grid;
+  place-items: center;
+}
+#stick i {
+  display: block;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 218, 57, 0.85);
+}
+.actions {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+#vault.lit {
+  border-color: #63fcff;
+  color: #63fcff;
+  box-shadow: 0 4px 0 #0d061c, 0 0 16px #63fcff88;
+}
+#power.recharged {
+  border-color: #63fcff;
+  box-shadow: 0 4px 0 #0d061c, 0 0 18px #63fcffaa;
+}
+#vignette {
+  opacity: 0;
+  transition: opacity 0.12s linear;
+  background: radial-gradient(
+    circle at 50% 50%,
+    transparent 52%,
+    rgba(255, 28, 88, 0.55) 100%
+  );
+}
+
+/* Projected 3D->2D popups and comic bubbles */
+.popup3d {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--display);
+  font-size: 18px;
+  text-shadow: 0 2px 0 #1b0b2d, 0 0 8px #000;
+  white-space: nowrap;
+}
+.bubble3d {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: #fff4de;
+  color: #1b0b2d;
+  border: 3px solid #1b0b2d;
+  border-radius: 12px;
+  padding: 5px 11px;
+  font-size: 13px;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* Cover overlays & Dialog */
+.cover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: rgba(11, 5, 28, 0.88);
+  backdrop-filter: blur(10px);
+  padding: 20px;
+  text-align: center;
+}
+.result article {
+  background: #fff5d6;
+  color: #2b133d;
+  padding: 16px 22px;
+  border-radius: 8px;
+  border-block: 4px dotted #caa97a;
+  max-width: min(92vw, 420px);
+  line-height: 1.65;
+}
+.resultBtns {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+#share {
+  border-color: #ffcf5c;
+  color: #ffe89e;
+}
+h2 {
+  font-family: var(--display);
+  color: var(--yellow);
+  font-size: clamp(24px, 4.5vh, 42px);
+  margin: 0;
+}
+dialog {
+  width: min(92vw, 460px);
+  color: #fff;
+  padding: 22px;
+  border: 3px solid #a772ec;
+  border-radius: 22px;
+  background: #1f113b;
+  text-align: center;
+}
+dialog::backdrop {
+  background: rgba(9, 4, 22, 0.82);
+}
+dialog p {
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.6;
+}
+small {
+  display: block;
+  color: #ceb1e3;
+}
+.mix {
+  display: grid;
+  gap: 10px;
+  margin: 12px auto;
+  width: min(280px, 80vw);
+}
+.mix label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.mix input {
+  accent-color: #ffcf29;
+}
