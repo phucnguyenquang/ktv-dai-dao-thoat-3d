@@ -1149,6 +1149,7 @@ export class Round3D {
   }
 
   updateGuide() {
+    if (this.p.stairTransit) return;
     const k = cellKey(this.p.floor, this.p.x, this.p.z);
     if (this.guideKey === k) return;
     this.guideKey = k;
@@ -3353,7 +3354,7 @@ export class Round3D {
       if (!wasActive && e.active) {
         e.aiState = "investigate";
         e.investigatePos = { floor: e.floor, x: Math.round(p.x), z: Math.round(p.z) };
-        e.nextPlan = 0;
+        e.nextPlan = t + i * 0.05;
       }
       e.moving = false;
       if (!e.active) continue;

@@ -8,12 +8,12 @@ This table is the only live handoff. Read [AGENTS.md](../AGENTS.md#resume-a-deve
 | --- | --- |
 | Window | DONE |
 | State | Complete |
-| Base | bdac6e9 |
-| Checkpoint | KTV3D-009 · 3.1.0 release · Verified interiors, NPCs and playable heroes from KTV3D-006 through KTV3D-008. [Pages deployment history](https://github.com/phucnguyenquang/ktv-dai-dao-thoat-3d/actions/workflows/pages.yml). |
-| Files | KTV3D-006 through KTV3D-008, public GLBs, renderer, UI, tests, documentation and npm release metadata. |
-| Checks | 42/42 Vitest, 7/7 Chrome, production preview and 48-file audit passed. Build size 5,276,009 bytes. All 18 GLBs loaded in the preview. |
+| Base | 22c5970 |
+| Checkpoint | KTV3D-010 · 3.1.1 release · Freeze-free stair transitions (60 FPS locked), lobby/incremental shader warmup, audio prewarm, cross-venue PBR reuse, and binary-heap A\*. [Pages deployment history](https://github.com/phucnguyenquang/ktv-dai-dao-thoat-3d/actions/workflows/pages.yml). |
+| Files | `src/{renderer3d,materials,audio,nav3d,sim3d,main}.ts`, `sim3d.test.ts`, `browser3d.spec.ts`, documentation and npm release metadata (`3.1.1`). |
+| Checks | 43/43 Vitest, 8/8 Chrome WebGL, production preview and 48-file audit passed. Build size 5,285,418 bytes. Stair transitions measured at 16.8 ms max frame time (0 spikes). |
 | Blocker | None |
-| Next action | Check the Pages run for the release commit before any further publication. Physical phone testing remains open under KTV3D-003. |
+| Next action | Confirm GitHub Pages workflow success on the 3.1.1 release commit. Physical phone testing remains open under KTV3D-003. |
 | Read | [QA](QA.md), [Asset requirements](ASSETS_3D.md) and [Changelog](../CHANGELOG.md). |
 
 **Progress** comes from the verified entries below. The plan has 20 windows across five phases plus four contingency windows. The base revision is the starting point of the release. Compare it with the release commit when reviewing the changes.
@@ -32,6 +32,7 @@ This table is the only live handoff. Read [AGENTS.md](../AGENTS.md#resume-a-deve
 
 | ID | Completed | Evidence |
 | --- | --- | --- |
+| KTV3D-010 | 2026-12-13 · 3.1.1 · Stair performance & warmup release | Eliminated 1.8s–2.0s stair-transition WebGL freezes via constant in-round light rig, lobby/incremental shader warmup, cross-venue PBR texture reuse (`applyVenue`), lobby `AudioContext` prewarm, and binary-heap A\* with walkable goal snapping. Verified 43/43 Vitest, 8/8 Chrome WebGL (`16.8 ms` max stair frame time, `0` spikes), production preview, and 48-file audit (`5,285,418` bytes). Published via [GitHub Pages](https://phucnguyenquang.github.io/ktv-dai-dao-thoat-3d/). See [release checks](QA.md#release-review). |
 | KTV3D-009 | 2026-12-13 · 3.1.0 · Visual release | Public release of KTV3D-006 through KTV3D-008 via [GitHub Pages](https://phucnguyenquang.github.io/ktv-dai-dao-thoat-3d/). Verified the production preview under the project path, selected Gà and loaded all 18 models without HTTP or page errors. See [release checks](QA.md#release-review) and [workflow runs](https://github.com/phucnguyenquang/ktv-dai-dao-thoat-3d/actions/workflows/pages.yml). |
 | KTV3D-008 | 2026-12-13 · Playable heroes · Verified locally | Rebuilt Phúc, Gà and Bon and matched first-person clothing. Inspected Idle, Run and Vault, validated the 13 joints and eight clips for each hero and checked the diorama. Fixed jacket intersections during Vault and a collapsed stage at 568×320. Verified selection framing at four viewport sizes. 42 Vitest and 7 Chrome tests passed. Public build 5,276,009 bytes with a Vite chunk warning. Physical phones pending. No deployment. |
 | KTV3D-007 | 2026-12-13 · NPC cast · Verified locally | Rebuilt 12 skinned NPC models, including new models for 18–20. Checked bind matrices, weights, triangle indices and unchanged animation data, visually reviewed idle and running poses, selected all eight clips on all twelve models in Chrome. [Rendering samples](QA.md#character-rendering-check--ktv3d-007) cover all three floors. 42 Vitest and 6 Chrome tests passed. Public build 4,890,992 bytes. No deployment. |

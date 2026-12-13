@@ -26,6 +26,9 @@ export interface ClubMaterials {
   neonExit: THREE.MeshStandardMaterial;
   ropeVelvet: THREE.MeshStandardMaterial;
   graphic: (width: number, height: number, draw: (g: CanvasRenderingContext2D) => void) => THREE.MeshBasicMaterial;
+  applyVenue: (map: number) => void;
+  isBaseMaterial: (mat: THREE.Material) => boolean;
+  disposeGraphics: () => void;
   dispose: () => void;
 }
 
@@ -111,6 +114,9 @@ export function createClubMaterials(map: number): ClubMaterials {
   const pal = clubPalettes[((map % clubPalettes.length) + clubPalettes.length) % clubPalettes.length];
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
+  const baseMaterials = new Set<THREE.Material>();
+  const graphicTextures: THREE.Texture[] = [];
+  const graphicMaterials: THREE.Material[] = [];
 
   // Blend tile edges and fine, branching veins without wrapping lines across a slab.
   const marbleTex = makeCanvasTexture(512, (g, s) => {
@@ -324,10 +330,11 @@ export function createClubMaterials(map: number): ClubMaterials {
 
   const track = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
+    baseMaterials.add(m);
     return m;
   };
 
-  return {
+  const club: ClubMaterials = {
     floorVip: track(
       new THREE.MeshStandardMaterial({
         map: vipFloorTex,
@@ -519,12 +526,39 @@ export function createClubMaterials(map: number): ClubMaterials {
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = 4;
-      textures.push(texture);
-      return track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
+      graphicTextures.push(texture);
+      const mat = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+      graphicMaterials.push(mat);
+      return mat;
+    },
+    applyVenue(nextMap: number) {
+      const nextPal =
+        clubPalettes[((nextMap % clubPalettes.length) + clubPalettes.length) % clubPalettes.length];
+      club.wall.color.setHex(nextPal.wall).multiplyScalar(1.35);
+      club.wallCutaway.color.setHex(nextPal.wall);
+      club.velvet.color.setHex(nextPal.velvet);
+      club.neonPrimary.color.setHex(nextPal.neonA);
+      club.neonPrimary.emissive.setHex(nextPal.neonA);
+      club.neonAccent.color.setHex(nextPal.neonB);
+      club.neonAccent.emissive.setHex(nextPal.neonB);
+    },
+    isBaseMaterial(mat) {
+      return baseMaterials.has(mat);
+    },
+    disposeGraphics() {
+      graphicTextures.forEach((t) => t.dispose());
+      graphicTextures.length = 0;
+      graphicMaterials.forEach((m) => m.dispose());
+      graphicMaterials.length = 0;
     },
     dispose() {
+      graphicTextures.forEach((t) => t.dispose());
+      graphicTextures.length = 0;
+      graphicMaterials.forEach((m) => m.dispose());
+      graphicMaterials.length = 0;
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());
     },
   };
+  return club;
 }

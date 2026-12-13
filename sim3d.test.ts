@@ -493,4 +493,30 @@ describe("Systemic Combos, Hero Passives, Heat, Daily & Ranks", () => {
     door.state = "open";
     expect(hasLineOfSight3D(r.level, { floor: 2, x: 13.5, z: 20.5 }, { floor: 2, x: 13.5, z: 17.5 }, r.t)).toBe(true);
   });
+
+  it("snaps unwalkable A* goals cleanly and skips guide recomputation during stair transit", () => {
+    const r = new Round3D(0, 0, 405);
+    // Floor 1 central bar (13, 14) is blocked; A* should snap to a nearby walkable bar-edge cell
+    const toBar = findPath3D(r.level, { floor: 1, x: 5, z: 2 }, { floor: 1, x: 13, z: 14 }, 0);
+    expect(toBar.length).toBeGreaterThan(5);
+    const last = toBar[toBar.length - 1];
+    expect(last.floor).toBe(1);
+    expect(Math.hypot(last.x - 13, last.z - 14)).toBeLessThanOrEqual(2.5);
+
+    // Entering stairs keeps guide stable during transit, then updates immediately on Floor 1 landing
+    r.enemies = [];
+    const st2 = r.level.stairs.find((s) => s.fromFloor === 2 && !s.isEscalator)!;
+    r.p.x = st2.x;
+    r.p.z = st2.z;
+    r.step(1 / 60, 0, 0);
+    expect(r.p.stairTransit).not.toBeNull();
+    const guideBefore = r.guide;
+    tick(r, 15);
+    expect(r.p.stairTransit).not.toBeNull();
+    expect(r.guide).toBe(guideBefore);
+    tick(r, 60);
+    expect(r.p.stairTransit).toBeNull();
+    expect(r.p.floor).toBe(1);
+    expect(r.guide?.floor).toBe(1);
+  });
 });

@@ -4,6 +4,10 @@
 
 Trong ví chỉ còn **47.000đ**. Chọn Phúc, Gà hoặc Bon để tìm đường từ phòng VIP 303 xuống sảnh và thoát khỏi quán trước khi hết giờ. Cả năm quán đều có ba tầng. Bạn có thể chuyển giữa góc nhìn thứ nhất và góc nhìn 45° ngay trong trận.
 
+## Điểm mới ở bản 3.1.1
+
+- **Chuyển tầng cầu thang mượt 60 FPS**: Cố định cụm đèn trong màn chơi, khởi động trước shader/âm thanh ngay tại sảnh và tái sử dụng chất liệu PBR giữa 5 quán giúp xuống cầu thang, đổi quán và chơi lại không còn khựng hình.
+
 ## Điểm mới ở bản 3.1.0
 
 - **Ba nhân vật chính** xuất hiện trên bục chọn nhân vật. Vòng vàng đánh dấu người bạn đã chọn. Màu tay áo và cổ tay áo cũng thay đổi theo nhân vật khi chơi ở góc nhìn thứ nhất.
@@ -43,9 +47,9 @@ npm ci
 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-- `npm test` — chạy toàn bộ 42 bài kiểm thử mô phỏng 3D (`sim3d.test.ts`).
+- `npm test` — chạy toàn bộ 43 bài kiểm thử mô phỏng 3D (`sim3d.test.ts`).
 - `npm run build` — kiểm tra TypeScript, dựng bản phát hành và chạy `audit.mjs`.
-- `KTV3D_URL=http://127.0.0.1:5173/ npx playwright test browser3d.spec.ts` — kiểm thử WebGL trên Google Chrome. Đặt thêm `KTV3D_SHOT_DIR` theo [hướng dẫn QA](docs/QA.md#repeatable-checks) để chạy đủ 7 bài kiểm thử và lưu ảnh ngoài thư mục dự án.
+- `KTV3D_URL=http://127.0.0.1:5173/ npx playwright test browser3d.spec.ts` — kiểm thử WebGL trên Google Chrome. Đặt thêm `KTV3D_SHOT_DIR` theo [hướng dẫn QA](docs/QA.md#repeatable-checks) để chạy đủ 8 bài kiểm thử và lưu ảnh ngoài thư mục dự án.
 
 ## Tài liệu dự án
 

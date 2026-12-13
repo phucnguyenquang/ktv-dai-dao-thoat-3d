@@ -413,3 +413,69 @@ test("frames all three heroes above their picks and carries Bon's outfit into FP
       colors.includes("382346") && colors.includes("53efd6");
   })).toBe(true);
 });
+
+test("keeps visible light counts constant and avoids shader-recompile freezes across stair transitions", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(URL);
+  test.skip(!(await page.evaluate(() => !!(window as any).debugKTV3D)), "Needs the dev scene");
+  await page.click('.venue[data-venue="0"]');
+  await page.click("#start");
+  await expect(page.locator("#hud")).toHaveClass(/eyes/);
+  await page.waitForTimeout(1000);
+
+  const metrics = await page.evaluate(async () => {
+    const dbg = (window as any).debugKTV3D;
+    const r = dbg.round;
+    const countLights = () => {
+      let pt = 0, spot = 0;
+      dbg.scene.traverseVisible((o: any) => {
+        if (o.isPointLight) pt++;
+        else if (o.isSpotLight) spot++;
+      });
+      return `${pt}:${spot}`;
+    };
+    const lightSignatures = new Set<string>();
+    let maxFrameMs = 0;
+    let running = true;
+    let last = performance.now();
+    const loop = (now: number) => {
+      maxFrameMs = Math.max(maxFrameMs, now - last);
+      last = now;
+      lightSignatures.add(countLights());
+      if (running) requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+
+    const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    await wait(300);
+
+    const st2 = r.level.stairs.find((s: any) => s.fromFloor === 2 && !s.isEscalator);
+    r.p.x = st2.x;
+    r.p.z = st2.z;
+    await wait(1100);
+
+    r.stairCooldown = 0;
+    const st1 = r.level.stairs.find((s: any) => s.fromFloor === 1 && !s.isEscalator);
+    r.p.x = st1.x;
+    r.p.z = st1.z;
+    await wait(1100);
+
+    running = false;
+    return {
+      floor: r.p.floor,
+      lightSignatures: [...lightSignatures],
+      maxFrameMs: Math.round(maxFrameMs),
+    };
+  });
+
+  expect(metrics.floor).toBe(0);
+  // Constant visible point/spot light counts across all 3 floors & stair transits
+  expect(metrics.lightSignatures).toHaveLength(1);
+  // No multi-hundred-ms shader recompilation freeze during floor changes
+  expect(metrics.maxFrameMs).toBeLessThan(250);
+  expect(errors).toEqual([]);
+});

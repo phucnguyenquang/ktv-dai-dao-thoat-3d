@@ -2,6 +2,14 @@
 
 Use [the tracker](docs/TRACKER.md) for proposals and ongoing tasks. Record shipped changes here.
 
+## 2026-12-13 · 3.1.1 — Freeze-Free Stair Transitions & Startup Warmup
+
+- **Constant In-Round WebGL Light Rig (`src/renderer3d.ts`)**: Replaced 27 per-floor ceiling lights and floor-attached disco lights with 9 pooled ceiling `PointLight`s and 1 pooled scene-level `discoLight`, and kept `playerFill`, `guardSpot`, and `phoneSpot` permanently visible during rounds (modulating intensity and parking inactive `guardSpot` below the building). Eliminated full-scene GLSL shader recompilation freezes (`1,799.9 ms` / `2,016.6 ms` → `16.8 ms` locked 60 FPS across `Tầng 3 → Tầng 2 → Tầng 1`).
+- **Non-Blocking Lobby & Incremental Round Warmup (`src/renderer3d.ts`, `src/materials.ts`)**: Added idle lobby shader pre-warming across all in-round archetypes (plain, instanced, physical, cutaway, sign, multi-map GLB PBR, and skinned meshes), time-sliced `2 ms/frame` in-round texture/shader warmup for lower floors and async GLBs, shared procedural weapon/device materials, and cross-venue base PBR texture reuse via `ClubMaterials.applyVenue(map)` + `disposeGraphics()` (cutting venue switches from `133.4 ms` to `17 ms` with zero frame spikes).
+- **Audio Context Prewarm (`src/audio.ts`, `src/main.ts`)**: Added `KTVAudio.prewarm()` during lobby idle and deferred stereo hallway `ConvolverNode` impulse-response generation off the initial gesture frame (cutting cold first-gesture `#start` latency from `302.5 ms` to `68.4 ms`).
+- **Faster Multi-Floor A\* & Stair Guide (`src/nav3d.ts`, `src/sim3d.ts`)**: Upgraded `findPath3D` to a deterministic FIFO-tie-broken binary min-heap with integer keys, cached stair adjacency, and nearest-walkable goal snapping; skipped redundant `updateGuide()` pathfinding during `p.stairTransit` and staggered newly activated enemy replanning across floor changes.
+- **Verification**: 43/43 Vitest (`sim3d.test.ts`), 8/8 Chrome WebGL (`browser3d.spec.ts`, including constant visible light-signature & stair frame-time regression and screenshot capture), production preview under `/ktv-dai-dao-thoat-3d/`, and 48-file release audit (`5,285,418` bytes < 25 MB cap).
+
 ## 2026-12-13 · 3.1.0 — KTV interiors and characters
 
 - Rebuilt Phúc, Gà and Bon with sculpted faces, tailored outfits and signature accessories. The selection stage now keeps the lineup above the controls. First-person sleeves and cuffs match the selected hero.

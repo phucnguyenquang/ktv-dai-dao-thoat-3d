@@ -1847,4 +1847,5 @@ if (import.meta.env.DEV) {
 }
 
 lobby();
+setTimeout(() => audio.prewarm(), 250);
 requestAnimationFrame(tickLoop);

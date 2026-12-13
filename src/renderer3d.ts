@@ -129,7 +129,7 @@ export class ClubRenderer3D {
   private rainGeo = new THREE.BoxGeometry(0.02, 0.42, 0.02);
   private vinylGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.03, 14);
   private discoMeshes = new Map<string, THREE.Mesh>();
-  private discoSpots: THREE.PointLight[] = [];
+  private discoDefs: { devId: string; floor: number; x: number; z: number; color: number }[] = [];
   private rainDrops: THREE.Mesh[] = [];
   private djPlatters: THREE.Mesh[] = [];
   private ghostGroup: THREE.Group | null = null;
@@ -166,15 +166,30 @@ export class ClubRenderer3D {
   private trapMesh!: THREE.Mesh;
   private lureGroup!: THREE.Group;
 
-  // Bright, zero-deadzone KTV Lighting Rig
+  // Bright, zero-deadzone KTV Lighting Rig (fixed light count in-round to avoid WebGL shader recompiles)
   private ambientLight!: THREE.HemisphereLight;
   private dirLight!: THREE.DirectionalLight;
-  private floorLights: { light: THREE.PointLight; floor: number; base: number }[] = [];
+  private ceilingLights: THREE.PointLight[] = [];
+  private floorLightConfigs: { x: number; z: number; color: THREE.Color; base: number }[][] = [];
+  private discoLight!: THREE.PointLight;
   private playerFill!: THREE.PointLight;
   private guardSpot!: THREE.SpotLight;
   private guardSpotTarget = new THREE.Object3D();
   private phoneSpot!: THREE.SpotLight;
   private phoneSpotTarget = new THREE.Object3D();
+  private lastLitFloor = -1;
+  private uploadedTextures = new WeakSet<THREE.Texture>();
+  private sharedMats = new Set<THREE.Material>();
+  private weaponMatCache = new Map<string, THREE.Material>();
+  private warmupTextures: THREE.Texture[] = [];
+  private warmupMeshes: THREE.Mesh[] = [];
+  private warmupMeshKeys = new Set<string>();
+  private roundShadersWarmed = false;
+  private lobbyWarmScene: THREE.Scene | null = null;
+  private lobbyWarmMeshes: THREE.Mesh[] = [];
+  private lobbyWarmGeos: THREE.BufferGeometry[] = [];
+  private lobbyWarmTempMats: THREE.Material[] = [];
+  private lobbyFrames = 0;
 
   // Juice state
   private camPos = new THREE.Vector3(13.5, 22, 36);
@@ -357,6 +372,7 @@ export class ClubRenderer3D {
       this.fpLeftPivot.add(this.makeWatch());
       this.fpCurrentClip = "Idle";
       this.fpHandsLoaded = true;
+      this.warmGLB("fp-hand", this.fpHandsRoot);
     });
   }
 
@@ -404,14 +420,16 @@ export class ClubRenderer3D {
   }
 
   private disposeGroupChildren(g: THREE.Group) {
+    const keepMat = (mat: THREE.Material | undefined) =>
+      !mat || this.sharedMats.has(mat) || mat === this.mats?.brass || mat === this.mats?.doorWood;
     while (g.children.length) {
       const ch = g.children[0];
       ch.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) {
           (o as THREE.Mesh).geometry?.dispose();
           const m = (o as THREE.Mesh).material;
-          if (Array.isArray(m)) m.forEach((x) => x?.dispose());
-          else m?.dispose();
+          if (Array.isArray(m)) m.forEach((x) => !keepMat(x) && x.dispose());
+          else if (!keepMat(m)) m.dispose();
         }
       });
       g.remove(ch);
@@ -636,8 +654,23 @@ export class ClubRenderer3D {
     this.dirLight.shadow.bias = -0.0005;
     this.scene.add(this.dirLight);
 
+    // 9 pooled ceiling PointLights moved between floors so NUM_POINT_LIGHTS stays constant
+    for (let i = 0; i < 9; i++) {
+      const pt = new THREE.PointLight(0xffd5a1, 0, 11.5, 1.55);
+      pt.name = "ceilingLight";
+      pt.visible = false;
+      this.scene.add(pt);
+      this.ceilingLights.push(pt);
+    }
+
+    // 1 pooled disco PointLight so floor transitions & disco drops never change light counts
+    this.discoLight = new THREE.PointLight(0xff5cc4, 0, 14, 1.0);
+    this.discoLight.visible = false;
+    this.scene.add(this.discoLight);
+
     // Subtle local camera fill light so close walls, weapons & faces read cleanly without washout
     this.playerFill = new THREE.PointLight(0xffe5d0, 0.48, 5, 1.05);
+    this.playerFill.visible = false;
     this.scene.add(this.playerFill);
 
     // Guard 3D SpotLight flashlight
@@ -652,6 +685,225 @@ export class ClubRenderer3D {
     this.phoneSpot.visible = false;
     this.scene.add(this.phoneSpot, this.phoneSpotTarget);
     this.phoneSpot.target = this.phoneSpotTarget;
+  }
+
+  private setRoundLightsVisible(visible: boolean) {
+    for (const pt of this.ceilingLights) pt.visible = visible;
+    this.discoLight.visible = visible;
+    this.playerFill.visible = visible;
+    this.guardSpot.visible = visible;
+    this.phoneSpot.visible = visible;
+    if (!visible) {
+      this.discoLight.intensity = 0;
+      this.guardSpot.intensity = 0;
+      this.phoneSpot.intensity = 0;
+    }
+  }
+
+  private applyCeilingLights(floor: number, blackout: boolean) {
+    const configs = this.floorLightConfigs[floor];
+    if (!configs) return;
+    const y = floor * FLOOR_HEIGHT + 3.24;
+    const floorChanged = this.lastLitFloor !== floor;
+    this.lastLitFloor = floor;
+    for (let i = 0; i < this.ceilingLights.length; i++) {
+      const pt = this.ceilingLights[i];
+      const cfg = configs[i];
+      if (!cfg) continue;
+      if (floorChanged) {
+        pt.position.set(cfg.x, y, cfg.z);
+        pt.color.copy(cfg.color);
+      }
+      pt.intensity = blackout ? 0 : cfg.base;
+    }
+  }
+
+  private enqueueWarmup(root: THREE.Object3D | null) {
+    if (!root) return;
+    const slots = [
+      "map",
+      "normalMap",
+      "roughnessMap",
+      "metalnessMap",
+      "bumpMap",
+      "emissiveMap",
+      "alphaMap",
+      "aoMap",
+    ] as const;
+    root.traverse((o) => {
+      if (!(o as THREE.Mesh).isMesh) return;
+      const mesh = o as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      let needsCompile = false;
+      for (const mat of mats) {
+        if (!mat) continue;
+        const rec = mat as unknown as Record<string, unknown>;
+        for (const slot of slots) {
+          const tex = rec[slot];
+          if (tex instanceof THREE.Texture && !this.uploadedTextures.has(tex)) {
+            this.uploadedTextures.add(tex);
+            this.warmupTextures.push(tex);
+          }
+        }
+        const sig = `${mat.id}:${mesh instanceof THREE.InstancedMesh ? 1 : 0}:${(mesh as THREE.SkinnedMesh).isSkinnedMesh ? 1 : 0}:${mesh.geometry?.attributes?.color ? 1 : 0}`;
+        if (!this.warmupMeshKeys.has(sig)) {
+          this.warmupMeshKeys.add(sig);
+          needsCompile = true;
+        }
+      }
+      if (needsCompile) this.warmupMeshes.push(mesh);
+    });
+  }
+
+  private pumpRoundWarmup(budgetMs: number, maxMeshes = 2) {
+    if (!this.warmupTextures.length && !this.warmupMeshes.length) return;
+    const start = performance.now();
+    while (this.warmupTextures.length && performance.now() - start < budgetMs * 0.7) {
+      this.renderer.initTexture(this.warmupTextures.shift()!);
+    }
+    let compiled = 0;
+    while (this.warmupMeshes.length && compiled < maxMeshes && performance.now() - start < budgetMs) {
+      const mesh = this.warmupMeshes.shift()!;
+      this.renderer.compile(mesh, this.camera, this.scene);
+      compiled++;
+    }
+  }
+
+  private disposeLobbyWarmup() {
+    for (const m of this.lobbyWarmMeshes) {
+      if ((m as THREE.SkinnedMesh).isSkinnedMesh) (m as THREE.SkinnedMesh).skeleton?.dispose();
+    }
+    this.lobbyWarmMeshes = [];
+    this.lobbyWarmScene = null;
+    for (const g of this.lobbyWarmGeos) g.dispose();
+    this.lobbyWarmGeos = [];
+    for (const m of this.lobbyWarmTempMats) {
+      if ((m as THREE.MeshBasicMaterial).map) (m as THREE.MeshBasicMaterial).map?.dispose();
+      m.dispose();
+    }
+    this.lobbyWarmTempMats = [];
+  }
+
+  private initLobbyShaderWarmup(m: ClubMaterials) {
+    if (this.roundShadersWarmed) return;
+    this.disposeLobbyWarmup();
+    const warmScene = new THREE.Scene();
+    warmScene.environment = this.envRT.texture;
+    warmScene.fog = this.scene.fog;
+    // Match the exact constant in-round light rig counts & shadow flags
+    warmScene.add(new THREE.HemisphereLight(0xeef3ff, 0x5c4a7d, 1));
+    const dl = new THREE.DirectionalLight(0xfff0d6, 1);
+    dl.castShadow = true;
+    warmScene.add(dl);
+    for (let i = 0; i < 11; i++) warmScene.add(new THREE.PointLight(0xffffff, 1, 10));
+    const gSpot = new THREE.SpotLight(0xffe988, 1, 14);
+    gSpot.castShadow = !this.isMobile;
+    const pSpot = new THREE.SpotLight(0xe6fbff, 1, 22);
+    warmScene.add(gSpot, gSpot.target, pSpot, pSpot.target);
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const skinGeo = new THREE.BoxGeometry(1, 1, 1);
+    const posCount = skinGeo.attributes.position.count;
+    skinGeo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(new Uint16Array(posCount * 4), 4));
+    skinGeo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(new Float32Array(posCount * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)), 4));
+    const skinColorGeo = skinGeo.clone();
+    skinColorGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(posCount * 3).fill(1), 3));
+    this.lobbyWarmGeos.push(boxGeo, skinGeo, skinColorGeo);
+
+    const tinyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    tinyTex.needsUpdate = true;
+    const skinMat = new THREE.MeshStandardMaterial({ roughness: 0.72 });
+    const skinColorMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 });
+    const stdPlainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x111111, roughness: 0.4, metalness: 0.5 });
+    const glbPbrMat = new THREE.MeshStandardMaterial({
+      map: tinyTex,
+      normalMap: tinyTex,
+      roughnessMap: tinyTex,
+      metalnessMap: tinyTex,
+      roughness: 0.5,
+      metalness: 0.5,
+    });
+    const basicMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
+    const signMat = new THREE.MeshBasicMaterial({ map: tinyTex, toneMapped: false });
+    this.lobbyWarmTempMats.push(skinMat, skinColorMat, stdPlainMat, glbPbrMat, basicMat, signMat);
+
+    const meshes: THREE.Mesh[] = [];
+    const addMesh = (mat: THREE.Material) => meshes.push(new THREE.Mesh(boxGeo, mat));
+    const addInst = (mat: THREE.Material) => meshes.push(new THREE.InstancedMesh(boxGeo, mat, 1));
+    for (const mat of [
+      m.wall,
+      m.wallCutaway,
+      m.floorVip,
+      m.floorKaraoke,
+      m.floorLobby,
+      m.carpetRed,
+      m.doorWood,
+      m.brass,
+      m.lacquer,
+      m.mirror,
+      m.ledWhite,
+      m.velvet,
+      m.glass,
+      m.acousticBurgundy,
+      m.halo,
+      m.contact,
+      stdPlainMat,
+      glbPbrMat,
+      basicMat,
+      signMat,
+    ]) {
+      addMesh(mat);
+    }
+    for (const mat of [m.wall, m.wallCutaway, m.lacquer, m.brass, m.neonAccent, m.ledWhite, m.halo, m.contact, m.ropeVelvet]) {
+      addInst(mat);
+    }
+    const makeSkinned = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
+      const bone = new THREE.Bone();
+      const sk = new THREE.SkinnedMesh(geo, mat);
+      sk.add(bone);
+      sk.bind(new THREE.Skeleton([bone]));
+      return sk;
+    };
+    meshes.push(makeSkinned(skinGeo, skinMat), makeSkinned(skinColorGeo, skinColorMat));
+
+    this.lobbyWarmScene = warmScene;
+    this.lobbyWarmMeshes = meshes;
+    this.lobbyFrames = 0;
+  }
+
+  private pumpLobbyWarmup() {
+    if (!this.lobbyWarmScene || !this.lobbyWarmMeshes.length) return;
+    if (++this.lobbyFrames <= 2) return;
+    const mesh = this.lobbyWarmMeshes.shift()!;
+    const mat = mesh.material as unknown as Record<string, unknown>;
+    for (const slot of ["map", "normalMap", "roughnessMap", "metalnessMap", "bumpMap", "emissiveMap"] as const) {
+      const tex = mat?.[slot];
+      if (tex instanceof THREE.Texture && !this.uploadedTextures.has(tex)) {
+        this.uploadedTextures.add(tex);
+        this.renderer.initTexture(tex);
+      }
+    }
+    this.renderer.compile(mesh, this.camera, this.lobbyWarmScene);
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) (mesh as THREE.SkinnedMesh).skeleton?.dispose();
+    if (!this.lobbyWarmMeshes.length) {
+      this.roundShadersWarmed = true;
+      this.disposeLobbyWarmup();
+    }
+  }
+
+  private warmGLB(_key: string, obj: THREE.Object3D | null) {
+    if (!obj || !this.inRound) return;
+    this.enqueueWarmup(obj);
+  }
+
+  private weaponMat(key: string, create: () => THREE.Material): THREE.Material {
+    let mat = this.weaponMatCache.get(key);
+    if (!mat) {
+      mat = create();
+      this.weaponMatCache.set(key, mat);
+      this.sharedMats.add(mat);
+    }
+    return mat;
   }
 
   resize() {
@@ -670,9 +922,11 @@ export class ClubRenderer3D {
     this.scene.environmentIntensity = 0.65;
     this.ambientLight.intensity = 0.85;
     this.dirLight.intensity = 1;
-    this.playerFill.visible = this.guardSpot.visible = this.phoneSpot.visible = false;
-    this.mats = createClubMaterials(map);
+    this.setRoundLightsVisible(false);
+    if (!this.mats) this.mats = createClubMaterials(map);
+    else this.mats.applyVenue(map);
     const m = this.mats;
+    this.initLobbyShaderWarmup(m);
 
     const floor = new THREE.Mesh(new THREE.BoxGeometry(48, 0.2, 16), m.floorVip);
     floor.position.set(0, -0.1, 0);
@@ -749,9 +1003,11 @@ export class ClubRenderer3D {
     }
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+    this.pumpLobbyWarmup();
   }
 
   private clearWorld() {
+    this.disposeLobbyWarmup();
     const sharedGeos = new Set<THREE.BufferGeometry>([
       this.vipBox,
       this.vipFace,
@@ -791,7 +1047,9 @@ export class ClubRenderer3D {
       }
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const mat of mats) {
-        if (mat) mat.dispose();
+        if (mat && !this.sharedMats.has(mat) && !this.mats?.isBaseMaterial(mat)) {
+          mat.dispose();
+        }
       }
     });
     while (this.worldGroup.children.length) {
@@ -818,14 +1076,16 @@ export class ClubRenderer3D {
     this.particles = [];
     this.waves = [];
     this.discoMeshes.clear();
-    this.discoSpots = [];
+    this.discoDefs = [];
     this.rainDrops = [];
     this.djPlatters = [];
     this.ghostGroup = null;
-    this.floorLights.forEach((l) => this.scene.remove(l.light));
-    this.floorLights = [];
-    this.mats?.dispose();
-    this.mats = null;
+    this.floorLightConfigs = [];
+    this.lastLitFloor = -1;
+    this.warmupTextures = [];
+    this.warmupMeshes = [];
+    this.warmupMeshKeys.clear();
+    this.mats?.disposeGraphics();
   }
 
   setGhostTrace(trace: GhostSample[]) {
@@ -901,7 +1161,8 @@ export class ClubRenderer3D {
     this.resetCCTVSnapshot();
     this.resetFPHands();
     this.clearWorld();
-    this.mats = createClubMaterials(round.map);
+    if (!this.mats) this.mats = createClubMaterials(round.map);
+    else this.mats.applyVenue(round.map);
     const m = this.mats;
 
     this.ceiling.material = m.ceilingMatte;
@@ -950,19 +1211,17 @@ export class ClubRenderer3D {
       }
 
       // Warm pools along the path, with venue-coloured bounce in the wings.
+      const floorConfigs: { x: number; z: number; color: THREE.Color; base: number }[] = [];
       for (const lx of [5, 13.5, 22]) {
         for (const lz of [4.5, 13.5, 22.5]) {
           const center = lx === 13.5;
           const tint = center ? (f === 1 ? 0xffcfa9 : 0xffd5a1)
             : f === 0 ? 0xffd8ab : (lx === 5 ? m.neonAccent : m.neonPrimary).emissive;
           const base = center ? 9 : 8;
-          const pt = new THREE.PointLight(tint, base, 11.5, 1.55);
-          pt.name = "ceilingLight";
-          pt.position.set(lx, f * FLOOR_HEIGHT + 3.24, lz);
-          this.scene.add(pt);
-          this.floorLights.push({ light: pt, floor: f, base });
+          floorConfigs.push({ x: lx, z: lz, color: new THREE.Color(tint), base });
         }
       }
+      this.floorLightConfigs.push(floorConfigs);
     }
 
     // Obstacles (3.8m tall walls, vaultable sofas/tables/ropes, bar counters, marble pillars)
@@ -970,6 +1229,12 @@ export class ClubRenderer3D {
     this.wallEntries = this.floorGroups.map((floor, index) =>
       new WallBatch(floor, wallGeo, m, round.level.obstacles.filter(o => o.kind === "wall" && o.floor === index))
     );
+
+    const bottleMat = new THREE.MeshStandardMaterial({
+      color: 0x32b85c,
+      roughness: 0.16,
+      metalness: 0.1,
+    });
 
     for (const o of round.level.obstacles) {
       const fg = this.floorGroups[o.floor];
@@ -1007,7 +1272,10 @@ export class ClubRenderer3D {
         this.furnitureEntries.push(entry);
         void assetRegistry.attachMetricModel(sg, "vip-booth", fallback, {
           scaleX: o.w / 3,
-        }).then(model => { entry.model = model; });
+        }).then(model => {
+          entry.model = model;
+          this.warmGLB("vip-booth", model);
+        });
       } else if (o.kind === "table") {
         const tg = new THREE.Group();
         if (o.floor === 2 && o.x === VIP_ROOM.billX && o.z === VIP_ROOM.billZ)
@@ -1031,11 +1299,6 @@ export class ClubRenderer3D {
         modelAnchor.position.set(cx, 0, cz);
         const clutter = new THREE.Group();
         clutter.name = "ktvClutter";
-        const bottleMat = new THREE.MeshStandardMaterial({
-          color: 0x32b85c,
-          roughness: 0.16,
-          metalness: 0.1,
-        });
         for (const [bx, bz] of [[-0.45, -0.14], [-0.34, 0.08]]) {
           const b = new THREE.Mesh(this.bottleGeo, bottleMat);
           b.position.set(cx + bx, 0.74, cz + bz);
@@ -1056,7 +1319,10 @@ export class ClubRenderer3D {
         this.furnitureEntries.push(entry);
         void assetRegistry.attachMetricModel(modelAnchor, "vip-table", fallback, {
           scaleX: o.w / 2,
-        }).then(model => { entry.model = model; });
+        }).then(model => {
+          entry.model = model;
+          this.warmGLB("vip-table", model);
+        });
       } else if (o.kind === "bar") {
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.05, o.height, o.d - 0.05),
@@ -1125,20 +1391,18 @@ export class ClubRenderer3D {
     }
 
     // Interactive Environment Devices (Breakers, Speakers, DJ Booth, Overhead Disco Balls, Bar Wine Rack)
+    const breakerBoxMat = new THREE.MeshStandardMaterial({ color: 0x4b5670, roughness: 0.38, metalness: 0.6 });
+    const breakerLedMat = new THREE.MeshStandardMaterial({ color: 0xffdf45, emissive: 0xffc82b, emissiveIntensity: 1.8 });
+    const speakerCabMat = new THREE.MeshStandardMaterial({ color: 0x26203a, roughness: 0.48, metalness: 0.3 });
+    const speakerWooferMat = new THREE.MeshStandardMaterial({ color: 0xff5ec0, emissive: 0xff2a95, emissiveIntensity: 1.4 });
     for (const dev of round.level.devices) {
       const fg = this.floorGroups[dev.floor];
       const g = new THREE.Group();
       g.position.set(dev.x, 0, dev.z);
       if (dev.kind === "breaker") {
-        const box = new THREE.Mesh(
-          new THREE.BoxGeometry(0.48, 0.78, 0.28),
-          new THREE.MeshStandardMaterial({ color: 0x4b5670, roughness: 0.38, metalness: 0.6 }),
-        );
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.78, 0.28), breakerBoxMat);
         box.position.y = 1.5;
-        const led = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 0.18, 0.3),
-          new THREE.MeshStandardMaterial({ color: 0xffdf45, emissive: 0xffc82b, emissiveIntensity: 1.8 }),
-        );
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.3), breakerLedMat);
         led.position.y = 1.6;
         g.add(box, led);
       } else if (dev.kind === "dj") {
@@ -1163,7 +1427,7 @@ export class ClubRenderer3D {
         }
         g.add(deck, eq);
       } else if (dev.kind === "disco") {
-        // Overhead droppable mirrored disco ball + sweeping colored light!
+        // Overhead droppable mirrored disco ball (uses pooled scene-level discoLight)
         const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 8), m.brass);
         rod.position.y = VIP_ROOM.ceiling - 0.35;
         const ball = new THREE.Mesh(this.discoGeo, m.mirror);
@@ -1171,10 +1435,13 @@ export class ClubRenderer3D {
         ball.name = "discoBall";
         g.add(rod, ball);
         this.discoMeshes.set(dev.id, ball);
-        const sp = new THREE.PointLight(dev.floor === 2 ? 0xff5cc4 : 0x52f2ff, 10, 14, 1.0);
-        sp.position.set(dev.x, 2.7, dev.z);
-        fg.add(sp);
-        this.discoSpots.push(sp);
+        this.discoDefs.push({
+          devId: dev.id,
+          floor: dev.floor,
+          x: dev.x,
+          z: dev.z,
+          color: dev.floor === 2 ? 0xff5cc4 : 0x52f2ff,
+        });
       } else if (dev.kind === "wine_rack") {
         // Illuminated collapsible Bar Wine Rack
         const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.2, 1.8), m.doorWood);
@@ -1201,15 +1468,9 @@ export class ClubRenderer3D {
           }
         }
       } else {
-        const cab = new THREE.Mesh(
-          new THREE.BoxGeometry(0.68, 1.35, 0.56),
-          new THREE.MeshStandardMaterial({ color: 0x26203a, roughness: 0.48, metalness: 0.3 }),
-        );
+        const cab = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.35, 0.56), speakerCabMat);
         cab.position.y = 0.675;
-        const woofer = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16),
-          new THREE.MeshStandardMaterial({ color: 0xff5ec0, emissive: 0xff2a95, emissiveIntensity: 1.4 }),
-        );
+        const woofer = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16), speakerWooferMat);
         woofer.rotation.x = Math.PI / 2;
         woofer.position.set(0, 0.88, 0.28);
         const woofer2 = woofer.clone();
@@ -1343,7 +1604,9 @@ export class ClubRenderer3D {
       shadow.scale.y = 1;
       rig.root.add(shadow);
       this.actorRigs.set(a, Object.assign(rig, { footShadow: shadow }));
-      void assetRegistry.attachModel(rig, a.id);
+      void assetRegistry.attachModel(rig, a.id).then((ok) => {
+        if (ok) this.warmGLB(`actor:${a.id}`, rig.body);
+      });
 
       if (a !== round.p) {
         const tele = new THREE.Mesh(
@@ -1358,11 +1621,66 @@ export class ClubRenderer3D {
       }
     }
 
+    // Pre-create initial props & trolleys so every floor's materials compile before frame 1
+    for (const pr of round.props) {
+      if (pr.state === "broken") continue;
+      const gm = this.createWeaponMesh(pr.kind, !!pr.gold, false);
+      this.worldGroup.add(gm);
+      this.propMeshes.set(pr.id, { group: gm, kind: pr.kind });
+    }
+    for (const tr of round.trolleys) {
+      const tm = this.createTrolleyMesh();
+      this.worldGroup.add(tm);
+      this.trolleyMeshes.set(tr.id, tm);
+    }
+
     const py = round.worldY;
     this.camPos.set(round.p.x + 9, py + 12.5, round.p.z + 12.5);
     this.camLook.set(round.p.x, py + 1.0, round.p.z);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+
+    // Enable the constant in-round light rig and queue non-blocking floor warmup
+    this.setRoundLightsVisible(true);
+    this.applyCeilingLights(round.p.floor, round.isBlackout);
+    this.playerFill.intensity = round.isBlackout ? 0 : 0.48;
+    this.phoneSpot.intensity = round.isBlackout ? 34 : 0;
+    this.guardSpot.intensity = 0;
+    this.guardSpot.position.set(0, -50, 0);
+    this.guardSpotTarget.position.set(0, -55, 0);
+    this.enqueueRoundWarmup();
+  }
+
+  private enqueueRoundWarmup() {
+    // Prioritize Floor 1 (first stair destination), then Floor 0, then remaining world & FP hands
+    this.enqueueWarmup(this.floorGroups[1]);
+    this.enqueueWarmup(this.floorGroups[0]);
+    this.enqueueWarmup(this.worldGroup);
+    this.enqueueWarmup(this.camera);
+  }
+
+  private createTrolleyMesh(): THREE.Group {
+    const tm = new THREE.Group();
+    const brassMat = this.mats?.brass ?? this.weaponMat("trolley_brass", () => new THREE.MeshStandardMaterial({ color: 0xf2cf77, metalness: 0.82, roughness: 0.25 }));
+    const woodMat = this.mats?.doorWood ?? this.weaponMat("trolley_wood", () => new THREE.MeshStandardMaterial({ color: 0x7a424d, roughness: 0.42 }));
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.98), woodMat);
+    lower.position.y = 0.22;
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.06, 1.02), woodMat);
+    upper.position.y = 0.76;
+    for (const px of [-0.3, 0.3]) {
+      for (const pz of [-0.44, 0.44]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.76, 8), brassMat);
+        post.position.set(px, 0.44, pz);
+        tm.add(post);
+      }
+    }
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.68, 8), brassMat);
+    handle.rotation.z = Math.PI / 2;
+    handle.position.set(0, 0.88, 0.46);
+    const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.24, 10), brassMat);
+    bucket.position.set(0, 0.9, -0.1);
+    tm.add(lower, upper, handle, bucket);
+    return tm;
   }
 
   private contactShadow(m: ClubMaterials, x: number, z: number, width: number) {
@@ -1634,21 +1952,25 @@ export class ClubRenderer3D {
     if (kind === "mic") {
       const handle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.036, 0.028, 0.34, 10),
-        new THREE.MeshStandardMaterial({
-          color: gold ? 0xf5c842 : 0x2a243d,
-          metalness: 0.78,
-          roughness: 0.22,
-        }),
+        this.weaponMat(`mic_h_${gold ? 1 : 0}`, () =>
+          new THREE.MeshStandardMaterial({
+            color: gold ? 0xf5c842 : 0x2a243d,
+            metalness: 0.78,
+            roughness: 0.22,
+          }),
+        ),
       );
       const bulb = new THREE.Mesh(
         new THREE.SphereGeometry(0.088, 12, 12),
-        new THREE.MeshStandardMaterial({
-          color: gold ? 0xffe45c : 0xe4e8f5,
-          emissive: gold ? 0xffae19 : 0x3cecff,
-          emissiveIntensity: gold ? 0.85 : 0.4,
-          metalness: 0.88,
-          roughness: 0.2,
-        }),
+        this.weaponMat(`mic_b_${gold ? 1 : 0}`, () =>
+          new THREE.MeshStandardMaterial({
+            color: gold ? 0xffe45c : 0xe4e8f5,
+            emissive: gold ? 0xffae19 : 0x3cecff,
+            emissiveIntensity: gold ? 0.85 : 0.4,
+            metalness: 0.88,
+            roughness: 0.2,
+          }),
+        ),
       );
       bulb.position.y = 0.21;
       g.add(handle, bulb);
@@ -1657,24 +1979,28 @@ export class ClubRenderer3D {
       // Terracotta ceramic pot + lush green tropical leaves!
       const pot = new THREE.Mesh(
         new THREE.CylinderGeometry(0.22, 0.15, 0.32, 12),
-        new THREE.MeshStandardMaterial({
-          color: 0xd96b38,
-          emissive: 0x451a08,
-          emissiveIntensity: 0.3,
-          roughness: 0.65,
-        }),
+        this.weaponMat("pot_body", () =>
+          new THREE.MeshStandardMaterial({
+            color: 0xd96b38,
+            emissive: 0x451a08,
+            emissiveIntensity: 0.3,
+            roughness: 0.65,
+          }),
+        ),
       );
       const rim = new THREE.Mesh(
         new THREE.CylinderGeometry(0.24, 0.23, 0.06, 12),
-        new THREE.MeshStandardMaterial({ color: 0xe87d48, roughness: 0.6 }),
+        this.weaponMat("pot_rim", () => new THREE.MeshStandardMaterial({ color: 0xe87d48, roughness: 0.6 })),
       );
       rim.position.y = 0.15;
-      const leafMat = new THREE.MeshStandardMaterial({
-        color: 0x35c962,
-        emissive: 0x104d24,
-        emissiveIntensity: 0.35,
-        roughness: 0.5,
-      });
+      const leafMat = this.weaponMat("pot_leaf", () =>
+        new THREE.MeshStandardMaterial({
+          color: 0x35c962,
+          emissive: 0x104d24,
+          emissiveIntensity: 0.35,
+          roughness: 0.5,
+        }),
+      );
       for (let i = 0; i < 5; i++) {
         const ang = (i / 5) * Math.PI * 2;
         const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.36, 5), leafMat);
@@ -1684,22 +2010,24 @@ export class ClubRenderer3D {
       }
       g.add(pot, rim);
     } else if (kind === "beer_bottle" || kind === "broken_bottle") {
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: kind === "broken_bottle" ? 0x5eff9a : 0x2ed466,
-        emissive: kind === "broken_bottle" ? 0x1fa855 : 0x105c2b,
-        emissiveIntensity: kind === "broken_bottle" ? 0.7 : 0.35,
-        roughness: 0.12,
-        metalness: 0.15,
-      });
+      const glassMat = this.weaponMat(`bottle_${kind}`, () =>
+        new THREE.MeshStandardMaterial({
+          color: kind === "broken_bottle" ? 0x5eff9a : 0x2ed466,
+          emissive: kind === "broken_bottle" ? 0x1fa855 : 0x105c2b,
+          emissiveIntensity: kind === "broken_bottle" ? 0.7 : 0.35,
+          roughness: 0.12,
+          metalness: 0.15,
+        }),
+      );
       const bodyH = kind === "broken_bottle" ? 0.14 : 0.28;
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, bodyH, 10), glassMat);
       body.position.y = kind === "broken_bottle" ? 0.08 : 0;
       const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 0.16, 10), glassMat);
-      neck.position.y = kind === "broken_bottle" ? 0.2 : 0.2;
+      neck.position.y = 0.2;
       g.add(body, neck);
       if (kind === "broken_bottle") {
         // Jagged bright shard spikes at the broken base!
-        const shardMat = new THREE.MeshBasicMaterial({ color: 0xb8ffda });
+        const shardMat = this.weaponMat("bottle_shard", () => new THREE.MeshBasicMaterial({ color: 0xb8ffda }));
         for (let i = 0; i < 4; i++) {
           const ang = (i / 4) * Math.PI * 2;
           const sp = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.1, 4), shardMat);
@@ -1711,10 +2039,10 @@ export class ClubRenderer3D {
     } else if (kind === "bar_stool") {
       const seat = new THREE.Mesh(
         new THREE.CylinderGeometry(0.24, 0.22, 0.1, 14),
-        new THREE.MeshStandardMaterial({ color: 0xc92858, roughness: 0.6 }),
+        this.weaponMat("stool_seat", () => new THREE.MeshStandardMaterial({ color: 0xc92858, roughness: 0.6 })),
       );
       seat.position.y = 0.28;
-      const legMat = new THREE.MeshStandardMaterial({ color: 0xf0c966, metalness: 0.85, roughness: 0.25 });
+      const legMat = this.weaponMat("stool_leg", () => new THREE.MeshStandardMaterial({ color: 0xf0c966, metalness: 0.85, roughness: 0.25 }));
       for (const [lx, lz] of [[-0.14, -0.14], [0.14, -0.14], [-0.14, 0.14], [0.14, 0.14]]) {
         const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.56, 6), legMat);
         leg.position.set(lx, 0, lz);
@@ -1724,34 +2052,36 @@ export class ClubRenderer3D {
     } else if (kind === "mic_stand") {
       const pole = new THREE.Mesh(
         new THREE.CylinderGeometry(0.022, 0.026, 0.92, 8),
-        new THREE.MeshStandardMaterial({ color: 0xccd8eb, metalness: 0.85, roughness: 0.22 }),
+        this.weaponMat("mstand_pole", () => new THREE.MeshStandardMaterial({ color: 0xccd8eb, metalness: 0.85, roughness: 0.22 })),
       );
       pole.position.y = 0.25;
       const base = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.2, 0.04, 12),
-        new THREE.MeshStandardMaterial({ color: 0x262436, metalness: 0.6, roughness: 0.35 }),
+        this.weaponMat("mstand_base", () => new THREE.MeshStandardMaterial({ color: 0x262436, metalness: 0.6, roughness: 0.35 })),
       );
       base.position.y = -0.2;
       const micHead = new THREE.Mesh(
         new THREE.SphereGeometry(0.065, 10, 10),
-        new THREE.MeshStandardMaterial({ color: 0xffdf45, emissive: 0xffa600, emissiveIntensity: 0.6, metalness: 0.8 }),
+        this.weaponMat("mstand_head", () => new THREE.MeshStandardMaterial({ color: 0xffdf45, emissive: 0xffa600, emissiveIntensity: 0.6, metalness: 0.8 })),
       );
       micHead.position.set(0, 0.72, -0.06);
       g.add(pole, base, micHead);
     } else if (kind === "extinguisher") {
       const tank = new THREE.Mesh(
         new THREE.CylinderGeometry(0.12, 0.12, 0.44, 12),
-        new THREE.MeshStandardMaterial({
-          color: 0xe6293b,
-          emissive: 0x5c0a12,
-          emissiveIntensity: 0.35,
-          roughness: 0.3,
-          metalness: 0.4,
-        }),
+        this.weaponMat("ext_tank", () =>
+          new THREE.MeshStandardMaterial({
+            color: 0xe6293b,
+            emissive: 0x5c0a12,
+            emissiveIntensity: 0.35,
+            roughness: 0.3,
+            metalness: 0.4,
+          }),
+        ),
       );
       const nozzle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.025, 0.05, 0.14, 8),
-        new THREE.MeshStandardMaterial({ color: 0x22222e, roughness: 0.5 }),
+        this.weaponMat("ext_nozzle", () => new THREE.MeshStandardMaterial({ color: 0x22222e, roughness: 0.5 })),
       );
       nozzle.position.set(0.06, 0.26, 0);
       nozzle.rotation.z = -0.5;
@@ -1759,29 +2089,31 @@ export class ClubRenderer3D {
     } else if (kind === "baton") {
       const rod = new THREE.Mesh(
         new THREE.CylinderGeometry(0.028, 0.032, 0.62, 10),
-        new THREE.MeshStandardMaterial({
-          color: 0x25324a,
-          emissive: 0x2496ff,
-          emissiveIntensity: 0.45,
-          metalness: 0.7,
-          roughness: 0.25,
-        }),
+        this.weaponMat("baton_rod", () =>
+          new THREE.MeshStandardMaterial({
+            color: 0x25324a,
+            emissive: 0x2496ff,
+            emissiveIntensity: 0.45,
+            metalness: 0.7,
+            roughness: 0.25,
+          }),
+        ),
       );
       rod.position.y = 0.2;
       const tip = new THREE.Mesh(
         new THREE.CylinderGeometry(0.032, 0.032, 0.1, 10),
-        new THREE.MeshStandardMaterial({ color: 0x63fcff, emissive: 0x3cecff, emissiveIntensity: 1.2 }),
+        this.weaponMat("baton_tip", () => new THREE.MeshStandardMaterial({ color: 0x63fcff, emissive: 0x3cecff, emissiveIntensity: 1.2 })),
       );
       tip.position.y = 0.48;
       g.add(rod, tip);
     } else if (kind === "beer_bucket") {
       const bucket = new THREE.Mesh(
         new THREE.CylinderGeometry(0.24, 0.18, 0.36, 12),
-        new THREE.MeshStandardMaterial({ color: 0xd8e4f5, roughness: 0.22, metalness: 0.82 }),
+        this.weaponMat("bucket_metal", () => new THREE.MeshStandardMaterial({ color: 0xd8e4f5, roughness: 0.22, metalness: 0.82 })),
       );
       const bottle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.05, 0.06, 0.34, 8),
-        new THREE.MeshStandardMaterial({ color: 0x3bd46b, emissive: 0x166832, emissiveIntensity: 0.45, roughness: 0.15 }),
+        this.weaponMat("bucket_bottle", () => new THREE.MeshStandardMaterial({ color: 0x3bd46b, emissive: 0x166832, emissiveIntensity: 0.45, roughness: 0.15 })),
       );
       bottle.position.set(0.06, 0.18, 0);
       bottle.rotation.z = -0.2;
@@ -1789,29 +2121,29 @@ export class ClubRenderer3D {
     } else if (kind === "fruit_tray") {
       const plate = new THREE.Mesh(
         new THREE.CylinderGeometry(0.32, 0.26, 0.08, 14),
-        new THREE.MeshStandardMaterial({ color: 0xf4cf72, roughness: 0.28, metalness: 0.7 }),
+        this.weaponMat("tray_plate", () => new THREE.MeshStandardMaterial({ color: 0xf4cf72, roughness: 0.28, metalness: 0.7 })),
       );
       const melon = new THREE.Mesh(
         new THREE.SphereGeometry(0.16, 10, 8),
-        new THREE.MeshStandardMaterial({ color: 0xff5a7a, emissive: 0x70152a, emissiveIntensity: 0.4 }),
+        this.weaponMat("tray_melon", () => new THREE.MeshStandardMaterial({ color: 0xff5a7a, emissive: 0x70152a, emissiveIntensity: 0.4 })),
       );
       melon.position.set(0, 0.12, 0);
       g.add(plate, melon);
     } else if (kind === "shisha") {
       const base = new THREE.Mesh(
         new THREE.CylinderGeometry(0.12, 0.22, 0.36, 12),
-        new THREE.MeshStandardMaterial({ color: 0xb26eff, emissive: 0x6c2ec2, emissiveIntensity: 0.55, roughness: 0.2 }),
+        this.weaponMat("shisha_base", () => new THREE.MeshStandardMaterial({ color: 0xb26eff, emissive: 0x6c2ec2, emissiveIntensity: 0.55, roughness: 0.2 })),
       );
       const stem = new THREE.Mesh(
         new THREE.CylinderGeometry(0.04, 0.04, 0.35, 8),
-        new THREE.MeshStandardMaterial({ color: 0xf4c857, metalness: 0.85, roughness: 0.2 }),
+        this.weaponMat("shisha_stem", () => new THREE.MeshStandardMaterial({ color: 0xf4c857, metalness: 0.85, roughness: 0.2 })),
       );
       stem.position.y = 0.28;
       g.add(base, stem);
     } else {
       const basket = new THREE.Mesh(
         new THREE.BoxGeometry(0.38, 0.22, 0.28),
-        new THREE.MeshStandardMaterial({ color: 0xfff5e4, emissive: 0x665540, emissiveIntensity: 0.3, roughness: 0.7 }),
+        this.weaponMat("towel_basket", () => new THREE.MeshStandardMaterial({ color: 0xfff5e4, emissive: 0x665540, emissiveIntensity: 0.3, roughness: 0.7 })),
       );
       g.add(basket);
     }
@@ -1820,12 +2152,14 @@ export class ClubRenderer3D {
       // Subtle glowing pickup halo ring so auto-pickup weapons pop clearly on every floor
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.32, 0.44, 18),
-        new THREE.MeshBasicMaterial({
-          color: gold ? 0xffe45c : 0xffdf45,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.72,
-        }),
+        this.weaponMat(`prop_ring_${gold ? 1 : 0}`, () =>
+          new THREE.MeshBasicMaterial({
+            color: gold ? 0xffe45c : 0xffdf45,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.72,
+          }),
+        ),
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = -0.24;
@@ -1920,7 +2254,6 @@ export class ClubRenderer3D {
     this.firstPerson = enabled;
     this.ambientLight.intensity = 1.65;
     this.dirLight.intensity = 1.35;
-    this.phoneSpot.visible = this.guardSpot.visible = false;
     this.updateProjection();
   }
 
@@ -1992,15 +2325,20 @@ export class ClubRenderer3D {
 
     // 3b. Disco balls, DJ platters & rain
     const spinSpd = round.djDropUntil > t || round.isHypeOverdrive ? 5.2 : 1.5;
-    let si = 0;
     for (const [devId, ball] of this.discoMeshes) {
       const dev = round.level.devices.find((d) => d.id === devId);
       if (!this.reducedMotion && !dev?.used) ball.rotation.y += dt * spinSpd;
-      const sp = this.discoSpots[si++];
-      if (sp) {
-        sp.visible = !round.isBlackout && !dev?.used;
-        sp.intensity = round.djDropUntil > t ? 10 : 4.5;
-      }
+    }
+    const floorDisco = this.discoDefs.find((d) => d.floor === p.floor);
+    const floorDiscoDev = floorDisco
+      ? round.level.devices.find((d) => d.id === floorDisco.devId)
+      : undefined;
+    if (floorDisco && !round.isBlackout && !floorDiscoDev?.used) {
+      this.discoLight.position.set(floorDisco.x, floorDisco.floor * FLOOR_HEIGHT + 2.7, floorDisco.z);
+      this.discoLight.color.setHex(floorDisco.color);
+      this.discoLight.intensity = round.djDropUntil > t ? 10 : 4.5;
+    } else {
+      this.discoLight.intensity = 0;
     }
     if (!this.reducedMotion) {
       for (const pl of this.djPlatters) pl.rotation.y += dt * (round.djDropUntil > t ? 9 : 2.8);
@@ -2043,14 +2381,11 @@ export class ClubRenderer3D {
     }
     this.ambientLight.intensity = blackout ? 0.18 : 0.64;
     this.dirLight.intensity = blackout ? 0.08 : this.firstPerson ? 0.52 : 1.15;
-    for (const fl of this.floorLights) {
-      fl.light.visible = fl.floor === p.floor;
-      fl.light.intensity = blackout ? 0 : fl.base;
-    }
-    this.playerFill.visible = !blackout;
+    this.applyCeilingLights(p.floor, blackout);
+    this.playerFill.intensity = blackout ? 0 : 0.48;
     this.playerFill.position.set(p.x, round.worldY + 1.85, p.z);
 
-    this.phoneSpot.visible = blackout;
+    this.phoneSpot.intensity = blackout ? 34 : 0;
     if (blackout) {
       const py = round.worldY + 1.55;
       this.phoneSpot.position.set(p.x, py, p.z);
@@ -2061,7 +2396,7 @@ export class ClubRenderer3D {
       );
     }
 
-    // Active Guard flashlight on current floor
+    // Active Guard flashlight on current floor (modulate intensity/position only — never toggle .visible!)
     const activeGuard = round.enemies.find(
       (e) =>
         e.role === "guard" &&
@@ -2071,9 +2406,9 @@ export class ClubRenderer3D {
         round.guardBlindUntil <= t &&
         e.floor === p.floor,
     );
-    this.guardSpot.visible = !!activeGuard;
     if (activeGuard) {
       const gy = activeGuard.floor * FLOOR_HEIGHT + 1.35;
+      this.guardSpot.intensity = 12;
       this.guardSpot.position.set(activeGuard.x, gy, activeGuard.z);
       this.guardSpotTarget.position.set(
         activeGuard.x + Math.sin(activeGuard.yaw) * 6.5,
@@ -2081,6 +2416,10 @@ export class ClubRenderer3D {
         activeGuard.z + Math.cos(activeGuard.yaw) * 6.5,
       );
       this.guardSpot.color.setHex(round.guardAlertUntil > t ? 0xff4566 : 0xffe988);
+    } else {
+      this.guardSpot.intensity = 0;
+      this.guardSpot.position.set(0, -50, 0);
+      this.guardSpotTarget.position.set(0, -55, 0);
     }
 
     // 5. Actors (including K.O. flat-on-floor pose, Attack Windup Telegraph & Guard Block Aura!)
@@ -2349,26 +2688,7 @@ export class ClubRenderer3D {
     for (const tr of round.trolleys) {
       let tm = this.trolleyMeshes.get(tr.id);
       if (!tm) {
-        tm = new THREE.Group();
-        const brassMat = this.mats?.brass ?? new THREE.MeshStandardMaterial({ color: 0xf2cf77, metalness: 0.82, roughness: 0.25 });
-        const woodMat = this.mats?.doorWood ?? new THREE.MeshStandardMaterial({ color: 0x7a424d, roughness: 0.42 });
-        const lower = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.98), woodMat);
-        lower.position.y = 0.22;
-        const upper = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.06, 1.02), woodMat);
-        upper.position.y = 0.76;
-        for (const px of [-0.3, 0.3]) {
-          for (const pz of [-0.44, 0.44]) {
-            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.76, 8), brassMat);
-            post.position.set(px, 0.44, pz);
-            tm.add(post);
-          }
-        }
-        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.68, 8), brassMat);
-        handle.rotation.z = Math.PI / 2;
-        handle.position.set(0, 0.88, 0.46);
-        const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.24, 10), brassMat);
-        bucket.position.set(0, 0.9, -0.1);
-        tm.add(lower, upper, handle, bucket);
+        tm = this.createTrolleyMesh();
         this.worldGroup.add(tm);
         this.trolleyMeshes.set(tr.id, tm);
       }
@@ -2487,6 +2807,7 @@ export class ClubRenderer3D {
         this.captureCCTVNow(this.pendingSnapshot);
         this.pendingSnapshot = null;
       }
+      this.pumpRoundWarmup(p.stairTransit ? 3.5 : 2.0, p.stairTransit ? 3 : 1);
       return;
     }
     this.fpHandsRoot.visible = false;
@@ -2516,5 +2837,6 @@ export class ClubRenderer3D {
       this.captureCCTVNow(this.pendingSnapshot);
       this.pendingSnapshot = null;
     }
+    this.pumpRoundWarmup(p.stairTransit ? 3.5 : 2.0, p.stairTransit ? 3 : 1);
   }
 }

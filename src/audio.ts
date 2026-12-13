@@ -92,92 +92,109 @@ export class KTVAudio {
     };
   }
 
+  private ensureGraph() {
+    if (this.context || this.disposed) return;
+    this.context = new AudioContext();
+    const c = this.context;
+    this.music = c.createGain();
+    this.musicFilter = c.createBiquadFilter();
+    this.musicFilter.type = "lowpass";
+    this.musicFilter.frequency.value = 4200;
+    this.musicFilter.Q.value = 0.8;
+    this.effects = c.createGain();
+    this.master = c.createGain();
+    const limiter = c.createDynamicsCompressor();
+    limiter.threshold.value = -16;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 5;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.15;
+    this.music.connect(this.musicFilter);
+    this.musicFilter.connect(this.master);
+    this.effects.connect(this.master);
+
+    this.master.connect(limiter);
+    limiter.connect(c.destination);
+    this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
+    const data = this.noise.getChannelData(0);
+    // Seeded white noise keeps the procedural instrument deterministic.
+    let seed = 271828;
+    for (let i = 0; i < data.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      data[i] = seed / 2147483648 - 1;
+    }
+    // Continuous Saigon night rain bed (swells on Tầng 1 approaching the glass EXIT)
+    try {
+      const rSrc = c.createBufferSource();
+      rSrc.buffer = this.noise;
+      rSrc.loop = true;
+      const rFilter = c.createBiquadFilter();
+      rFilter.type = "bandpass";
+      rFilter.frequency.value = 1250;
+      rFilter.Q.value = 0.65;
+      this.rainGain = c.createGain();
+      this.rainGain.gain.value = 0.0001;
+      rSrc.connect(rFilter);
+      rFilter.connect(this.rainGain);
+      this.rainGain.connect(this.master);
+      rSrc.start();
+      this.rainSrc = rSrc;
+    } catch {
+      /* Ignore rain bed if audio node unsupported */
+    }
+    // Defer stereo hallway reverb impulse response generation off the initial gesture frame
+    setTimeout(() => {
+      if (this.disposed || this.context !== c || this.reverbSend || !this.musicFilter || !this.effects || !this.master) {
+        return;
+      }
+      try {
+        const revLen = Math.floor(c.sampleRate * 0.42);
+        const ir = c.createBuffer(2, revLen, c.sampleRate);
+        let rseed = 133742;
+        for (let ch = 0; ch < 2; ch++) {
+          const d = ir.getChannelData(ch);
+          for (let i = 0; i < revLen; i++) {
+            rseed = (Math.imul(rseed, 1664525) + 1013904223) >>> 0;
+            const env = Math.pow(1 - i / revLen, 2.8);
+            d[i] = (rseed / 2147483648 - 1) * env * 0.45;
+          }
+        }
+        const conv = c.createConvolver();
+        conv.buffer = ir;
+        this.reverbSend = c.createGain();
+        this.reverbSend.gain.value = 0.16;
+        this.musicFilter.connect(this.reverbSend);
+        this.effects.connect(this.reverbSend);
+        this.reverbSend.connect(conv);
+        conv.connect(this.master);
+      } catch {
+        /* Convolver unavailable in headless environment */
+      }
+    }, 50);
+    c.onstatechange = () => {
+      if (c.state === "running") this.next = c.currentTime + 0.04;
+    };
+  }
+
+  /** Pre-allocate the suspended AudioContext during lobby idle so the first Start click never stalls. */
+  prewarm() {
+    if (this.disposed || this.context) return;
+    try {
+      this.ensureGraph();
+    } catch {
+      /* Ignore until user gesture unlocks audio */
+    }
+  }
+
   async unlock() {
     if (this.disposed) return;
     try {
-      if (!this.context) {
-        this.context = new AudioContext();
-        const c = this.context;
-        this.music = c.createGain();
-        this.musicFilter = c.createBiquadFilter();
-        this.musicFilter.type = "lowpass";
-        this.musicFilter.frequency.value = 4200;
-        this.musicFilter.Q.value = 0.8;
-        this.effects = c.createGain();
-        this.master = c.createGain();
-        const limiter = c.createDynamicsCompressor();
-        limiter.threshold.value = -16;
-        limiter.knee.value = 12;
-        limiter.ratio.value = 5;
-        limiter.attack.value = 0.004;
-        limiter.release.value = 0.15;
-        this.music.connect(this.musicFilter);
-        this.musicFilter.connect(this.master);
-        this.effects.connect(this.master);
-
-        // Subtle tiled KTV hallway stereo reverb via procedural impulse response
-        try {
-          const revLen = Math.floor(c.sampleRate * 0.42);
-          const ir = c.createBuffer(2, revLen, c.sampleRate);
-          let rseed = 133742;
-          for (let ch = 0; ch < 2; ch++) {
-            const d = ir.getChannelData(ch);
-            for (let i = 0; i < revLen; i++) {
-              rseed = (Math.imul(rseed, 1664525) + 1013904223) >>> 0;
-              const env = Math.pow(1 - i / revLen, 2.8);
-              d[i] = (rseed / 2147483648 - 1) * env * 0.45;
-            }
-          }
-          const conv = c.createConvolver();
-          conv.buffer = ir;
-          this.reverbSend = c.createGain();
-          this.reverbSend.gain.value = 0.16;
-          this.musicFilter.connect(this.reverbSend);
-          this.effects.connect(this.reverbSend);
-          this.reverbSend.connect(conv);
-          conv.connect(this.master);
-        } catch {
-          /* Convolver unavailable in headless environment */
-        }
-
-        this.master.connect(limiter);
-        limiter.connect(c.destination);
-        this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
-        const data = this.noise.getChannelData(0);
-        // Seeded white noise keeps the procedural instrument deterministic.
-        let seed = 271828;
-        for (let i = 0; i < data.length; i++) {
-          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-          data[i] = seed / 2147483648 - 1;
-        }
-        // Continuous Saigon night rain bed (swells on Tầng 1 approaching the glass EXIT)
-        try {
-          const rSrc = c.createBufferSource();
-          rSrc.buffer = this.noise;
-          rSrc.loop = true;
-          const rFilter = c.createBiquadFilter();
-          rFilter.type = "bandpass";
-          rFilter.frequency.value = 1250;
-          rFilter.Q.value = 0.65;
-          this.rainGain = c.createGain();
-          this.rainGain.gain.value = 0.0001;
-          rSrc.connect(rFilter);
-          rFilter.connect(this.rainGain);
-          this.rainGain.connect(this.master);
-          rSrc.start();
-          this.rainSrc = rSrc;
-        } catch {
-          /* Ignore rain bed if audio node unsupported */
-        }
-        c.onstatechange = () => {
-          if (c.state === "running") this.next = c.currentTime + 0.04;
-        };
-      }
-      await this.context.resume();
+      this.ensureGraph();
+      await this.context!.resume();
       this.error = "";
       this.levels();
       if (!this.timer) {
-        this.next = this.context.currentTime + 0.04;
+        this.next = this.context!.currentTime + 0.04;
         this.timer = setInterval(() => this.schedule(), 25);
       }
     } catch (error) {

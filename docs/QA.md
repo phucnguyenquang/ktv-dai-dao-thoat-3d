@@ -34,7 +34,7 @@ git ls-files
 
 Use the explicit IPv4 address to avoid another project on IPv6 localhost. If the port is occupied, change it in both commands. The build runs TypeScript, Vite and the release audit. The audit checks Git’s index for paths and the built files for size and content. Review new paths and stage only intended files for a release check. Do not publish to verify a build.
 
-The full suite runs seven tests against the **public development server**. The capture test needs the output directory. The production bundle omits the debug hooks used by the lighting, character and capture tests. Check the deployed game separately.
+The full suite runs eight tests against the **public development server**. The capture test needs the output directory. The production bundle omits the debug hooks used by the lighting, character, stair-performance and capture tests. Check the deployed game separately.
 
 ## GitHub Pages
 
@@ -110,6 +110,13 @@ With map 0, seed 123, X = 13.5 and a 1280×800 desktop viewport, sample `debugKT
 Check that the stair markers point toward the landing, the exit sign clears the light strip, and the initial receipt clears the crosshair. Physical phone frame pacing and thermal checks remain under KTV3D-003.
 
 ## Release review
+
+### 3.1.1 · 2026-12-13
+
+- Fixed stair-transition lag and freezes (`1,799.9 ms` on `Tầng 3 → Tầng 2`, `2,016.6 ms` on `Tầng 2 → Tầng 1`, and `516.7 ms` on `Tầng 1` landing → **`16.8 ms` max frame time, 0 spikes >30 ms**, locked 60 FPS) by keeping a constant visible in-round light rig, pre-warming shaders during lobby idle, time-slicing lower-floor/GLB warmup (`2 ms/frame`), reusing base PBR textures across venues (`applyVenue`), pre-warming `AudioContext` in the lobby, and upgrading multi-floor A\* to a binary min-heap with walkable goal snapping.
+- Startup & restart timings in Chrome WebGL (`1280×800`): cold first-gesture `#start` click `302.5 ms → 68.4 ms`, warm restart `22.4 ms` (`0` spikes), venue switches (`map 1`, `map 4`) `17.0–17.3 ms` (`0` spikes).
+- Verified 43/43 simulation tests (`sim3d.test.ts`), 8/8 Chrome WebGL tests (`browser3d.spec.ts` with `KTV3D_SHOT_DIR`), production preview under `/ktv-dai-dao-thoat-3d/`, and 48-file release audit (`5,285,418` bytes < 25 MB cap).
+- Physical iOS Safari and Android Chrome performance, thermal behavior and multi-touch remain open under KTV3D-003.
 
 ### 3.1.0 · 2026-12-13
 
