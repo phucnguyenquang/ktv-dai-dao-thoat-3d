@@ -45,8 +45,10 @@ const CLIP_ALIASES: Record<AnimState, string[]> = {
 
 export function modelPathForActor(id: number): string {
   const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/";
-  const prefix = id < 3 ? "hero" : id >= 9 ? "enemy" : "npc";
-  return `${base}models/${prefix}-${id}.glb`;
+  // Reuse bundled skinned GLBs for additional floor staff (18,19 = waiters, 20 = lobby guard) with zero extra bytes.
+  const mappedId = id === 18 || id === 19 ? 9 : id === 20 ? 10 : id;
+  const prefix = mappedId < 3 ? "hero" : mappedId >= 9 ? "enemy" : "npc";
+  return `${base}models/${prefix}-${mappedId}.glb`;
 }
 
 export function modelPathForMetricAsset(name: string): string {
@@ -253,8 +255,12 @@ const outfitColors = [
   0xd9384e, // 7 Vy
   0xe88cb8, // 8 Linh
   0xc92a3e, // 9 Quản lý (crimson vest + long bill)
-  0x2b508f, // 10 Bảo vệ (navy security uniform + cap)
+  0x2b508f, // 10 Bảo vệ Bar (navy security uniform + cap)
   0x1e6f73, // 11 Kế toán trưởng (teal blazer)
+  0xffdf45, 0xff5a7a, 0x3cecff, 0xffdc55, 0xffe033, 0xffcf40,
+  0xd96b2b, // 18 Phục vụ T3 (warm amber vest)
+  0xb8487a, // 19 Phục vụ Bar (magenta vest)
+  0x264b8a, // 20 Bảo vệ Sảnh (navy uniform)
 ];
 
 /**
@@ -271,6 +277,7 @@ export function createCharacterRig(id: number): CharacterRig {
   const isHero = id < 3;
   const isEnemy = id >= 9;
   const isGirl = (id >= 3 && id <= 8) || id === 11;
+  const isGuard = id === 10 || id === 20;
 
   const skinMat = new THREE.MeshStandardMaterial({
     color: 0xe6ad86,
@@ -433,7 +440,7 @@ export function createCharacterRig(id: number): CharacterRig {
   head.add(hair);
 
   // Guard cap or sunglasses
-  if (id === 10) {
+  if (isGuard) {
     const cap = new THREE.Mesh(
       new THREE.CylinderGeometry(0.21, 0.22, 0.1, 16),
       new THREE.MeshStandardMaterial({ color: 0x1e3c78, roughness: 0.5 }),
@@ -441,7 +448,7 @@ export function createCharacterRig(id: number): CharacterRig {
     cap.position.y = 0.15;
     head.add(cap);
   }
-  if (id === 2 || id === 10) {
+  if (id === 2 || isGuard) {
     const shades = new THREE.Mesh(
       new THREE.BoxGeometry(0.28, 0.075, 0.06),
       new THREE.MeshStandardMaterial({ color: 0x111118, roughness: 0.15, metalness: 0.8 }),

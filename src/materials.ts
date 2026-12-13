@@ -11,6 +11,7 @@ export interface ClubMaterials {
   wornBrass: THREE.MeshStandardMaterial;
   acousticBurgundy: THREE.MeshPhysicalMaterial;
   ceilingMatte: THREE.MeshStandardMaterial;
+  ledWhite: THREE.MeshStandardMaterial;
   velvet: THREE.MeshPhysicalMaterial;
   glass: THREE.MeshPhysicalMaterial;
   doorWood: THREE.MeshStandardMaterial;
@@ -60,39 +61,46 @@ function makeBumpTexture(
 }
 
 /**
- * Builds a subtle neon-club PMREM environment map so marble, brass, and glass
- * reflect realistic karaoke lighting without external HDRI downloads.
+ * Bright, balanced luxury Saigon KTV studio environment map so PBR marble, brass,
+ * walls and characters stay crisply legible from every first-person angle.
  */
 export function buildClubEnvMap(renderer: THREE.WebGLRenderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x0b0718);
+  envScene.background = new THREE.Color(0x2d2746);
 
-  const strips: [number, number, number, number][] = [
-    [0xff3ca6, -12, 8, -10],
-    [0x3cecff, 12, 8, -10],
-    [0xffcf55, 0, 12, 10],
-    [0x8b46ff, 0, 10, -14],
+  const panels: [number, number, number, number, number, number, number][] = [
+    [0xfff4df, 0, 14, 0, 22, 0.8, 22], // bright warm studio ceiling bounce
+    [0xff75c3, -14, 6, 0, 1.2, 8, 20], // neon magenta side wall
+    [0x6beeff, 14, 6, 0, 1.2, 8, 20], // neon cyan side wall
+    [0xffe39a, 0, 6, 14, 20, 8, 1.2], // warm champagne bounce
+    [0xb8a8ff, 0, 6, -14, 20, 8, 1.2], // soft violet fill
   ];
-  const geo = new THREE.BoxGeometry(10, 0.8, 0.8);
-  for (const [hex, x, y, z] of strips) {
+  for (const [hex, x, y, z, w, h, d] of panels) {
+    const geo = new THREE.BoxGeometry(w, h, d);
     const mat = new THREE.MeshBasicMaterial({ color: hex });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(x, y, z);
     envScene.add(mesh);
   }
   const rt = pmrem.fromScene(envScene, 0.04);
-  geo.dispose();
+  envScene.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) {
+      (o as THREE.Mesh).geometry.dispose();
+      ((o as THREE.Mesh).material as THREE.Material).dispose();
+    }
+  });
   pmrem.dispose();
   return rt;
 }
 
+// Lifted, luminous KTV palettes (35-55% base luminance instead of dark 10-15%)
 const clubPalettes = [
-  { neonA: 0x3cecff, neonB: 0xff3ca6, velvet: 0x6e1848, wall: 0x1a2238 }, // 0: Kim Cương
-  { neonA: 0xffa83c, neonB: 0xff3b6e, velvet: 0x7c1c2c, wall: 0x2c1b22 }, // 1: Thiên Đường
-  { neonA: 0xffd24c, neonB: 0xe63598, velvet: 0x4c174e, wall: 0x24162c }, // 2: Hoàng Gia
-  { neonA: 0x52ff9b, neonB: 0xffb838, velvet: 0x225a48, wall: 0x192a26 }, // 3: Quán Hẻm
-  { neonA: 0xffe074, neonB: 0xff2e5f, velvet: 0x590f24, wall: 0x16121d }, // 4: Đế Vương Penthouse
+  { neonA: 0x4ef2ff, neonB: 0xff52b8, velvet: 0x992666, wall: 0x454166 }, // 0: Kim Cương
+  { neonA: 0xffb84d, neonB: 0xff4d7e, velvet: 0xa62c44, wall: 0x5c3c4c }, // 1: Thiên Đường
+  { neonA: 0xffdc66, neonB: 0xf24ca8, velvet: 0x732878, wall: 0x4d3761 }, // 2: Hoàng Gia
+  { neonA: 0x5effa8, neonB: 0xffc64d, velvet: 0x2f7d64, wall: 0x35544d }, // 3: Quán Hẻm
+  { neonA: 0xffe484, neonB: 0xff4472, velvet: 0x85203f, wall: 0x413954 }, // 4: Đế Vương Penthouse
 ];
 
 export function createClubMaterials(map: number): ClubMaterials {
@@ -100,45 +108,45 @@ export function createClubMaterials(map: number): ClubMaterials {
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
 
+  // Bright, readable luxury marble floor (clear grout seams & warm gold veins)
   const marbleTex = makeCanvasTexture(
     512,
     (g, s) => {
-      g.fillStyle = "#141926";
+      g.fillStyle = "#48526e";
       g.fillRect(0, 0, s, s);
-      // Tile seams
-      g.strokeStyle = "#263047";
-      g.lineWidth = 3;
+      g.strokeStyle = "#697799";
+      g.lineWidth = 4;
       g.strokeRect(2, 2, s / 2 - 4, s / 2 - 4);
       g.strokeRect(s / 2 + 2, 2, s / 2 - 4, s / 2 - 4);
       g.strokeRect(2, s / 2 + 2, s / 2 - 4, s / 2 - 4);
       g.strokeRect(s / 2 + 2, s / 2 + 2, s / 2 - 4, s / 2 - 4);
-      // Organic golden-white marble veins
       for (let i = 0; i < 18; i++) {
-        g.strokeStyle = i % 3 === 0 ? "rgba(255,215,130,0.14)" : "rgba(180,210,255,0.12)";
-        g.lineWidth = 1 + (i % 3);
+        g.strokeStyle = i % 3 === 0 ? "rgba(255,228,158,0.28)" : "rgba(218,236,255,0.22)";
+        g.lineWidth = 1.5 + (i % 3);
         g.beginPath();
         let vx = (i * 71) % s,
           vy = (i * 43) % s;
         g.moveTo(vx, vy);
         for (let k = 0; k < 6; k++) {
           vx += 35 + ((i * 19 + k * 23) % 45);
-          vy += ((k % 2 ? 1 : -1) * (15 + ((i * 11) % 28)));
+          vy += (k % 2 ? 1 : -1) * (15 + ((i * 11) % 28));
           g.lineTo(vx % s, (vy + s) % s);
         }
         g.stroke();
       }
     },
-    6,
+    8,
   );
   textures.push(marbleTex);
 
+  // Warm illuminated VIP lounge floor pattern
   const vipFloorTex = makeCanvasTexture(
     256,
     (g, s) => {
-      g.fillStyle = "#1b1224";
+      g.fillStyle = "#433258";
       g.fillRect(0, 0, s, s);
-      g.strokeStyle = "rgba(218, 174, 96, 0.22)";
-      g.lineWidth = 2;
+      g.strokeStyle = "rgba(255, 214, 128, 0.38)";
+      g.lineWidth = 3;
       g.beginPath();
       g.moveTo(s / 2, 8);
       g.lineTo(s - 8, s / 2);
@@ -147,7 +155,7 @@ export function createClubMaterials(map: number): ClubMaterials {
       g.closePath();
       g.stroke();
     },
-    8,
+    10,
   );
   textures.push(vipFloorTex);
 
@@ -176,16 +184,15 @@ export function createClubMaterials(map: number): ClubMaterials {
   const wallPanelBump = makeBumpTexture(
     128,
     (g, s) => {
-      g.fillStyle = "#909090";
+      g.fillStyle = "#969696";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#505050";
+      g.fillStyle = "#5c5c5c";
       for (let x = 0; x < s; x += 16) g.fillRect(x, 0, 5, s);
     },
     2,
   );
   textures.push(wallPanelBump);
 
-  // Worn brushed brass roughness map (fine grain + subtle patina near edges)
   const brassRoughTex = makeBumpTexture(
     128,
     (g, s) => {
@@ -205,7 +212,6 @@ export function createClubMaterials(map: number): ClubMaterials {
   );
   textures.push(brassRoughTex);
 
-  // Ribbed acoustic fabric bump for VIP burgundy sound panels
   const acousticBump = makeBumpTexture(
     128,
     (g, s) => {
@@ -231,30 +237,30 @@ export function createClubMaterials(map: number): ClubMaterials {
     floorVip: track(
       new THREE.MeshStandardMaterial({
         map: vipFloorTex,
-        roughness: 0.42,
-        metalness: 0.12,
+        roughness: 0.4,
+        metalness: 0.1,
       }),
     ),
     floorKaraoke: track(
       new THREE.MeshStandardMaterial({
         map: marbleTex,
-        color: 0xd9e3f5,
-        roughness: 0.2,
-        metalness: 0.14,
+        color: 0xeaf2ff,
+        roughness: 0.24,
+        metalness: 0.12,
       }),
     ),
     floorLobby: track(
       new THREE.MeshStandardMaterial({
         map: marbleTex,
         color: 0xffffff,
-        roughness: 0.14,
-        metalness: 0.18,
+        roughness: 0.18,
+        metalness: 0.14,
       }),
     ),
     carpetRed: track(
       new THREE.MeshStandardMaterial({
-        color: 0x7d1433,
-        roughness: 0.88,
+        color: 0xb32048,
+        roughness: 0.82,
         metalness: 0.02,
       }),
     ),
@@ -262,16 +268,16 @@ export function createClubMaterials(map: number): ClubMaterials {
       new THREE.MeshStandardMaterial({
         color: pal.wall,
         bumpMap: wallPanelBump,
-        bumpScale: 0.04,
-        roughness: 0.55,
-        metalness: 0.15,
+        bumpScale: 0.035,
+        roughness: 0.52,
+        metalness: 0.12,
       }),
     ),
     wallCutaway: track(
       new THREE.MeshStandardMaterial({
         color: pal.wall,
-        roughness: 0.55,
-        metalness: 0.15,
+        roughness: 0.52,
+        metalness: 0.12,
         transparent: true,
         opacity: 0.22,
         depthWrite: false,
@@ -279,40 +285,48 @@ export function createClubMaterials(map: number): ClubMaterials {
     ),
     brass: track(
       new THREE.MeshStandardMaterial({
-        color: 0xe3be6b,
-        roughness: 0.24,
-        metalness: 0.88,
+        color: 0xf2cf77,
+        roughness: 0.22,
+        metalness: 0.82,
       }),
     ),
     wornBrass: track(
       new THREE.MeshStandardMaterial({
-        color: 0xc9a358,
+        color: 0xdeb868,
         roughnessMap: brassRoughTex,
         bumpMap: brassRoughTex,
         bumpScale: 0.012,
-        roughness: 0.42,
-        metalness: 0.84,
+        roughness: 0.36,
+        metalness: 0.78,
       }),
     ),
     acousticBurgundy: track(
       new THREE.MeshPhysicalMaterial({
-        color: 0x581428,
+        color: 0x872442,
         bumpMap: acousticBump,
         bumpScale: 0.035,
-        roughness: 0.86,
+        roughness: 0.78,
         metalness: 0.02,
-        sheen: 0.55,
-        sheenRoughness: 0.72,
-        sheenColor: new THREE.Color(0xc9627e),
+        sheen: 0.65,
+        sheenRoughness: 0.65,
+        sheenColor: new THREE.Color(0xff92b2),
       }),
     ),
     ceilingMatte: track(
       new THREE.MeshStandardMaterial({
-        color: 0x16111c,
+        color: 0x3b3552,
         bumpMap: acousticBump,
         bumpScale: 0.015,
-        roughness: 0.94,
+        roughness: 0.86,
         metalness: 0.02,
+      }),
+    ),
+    ledWhite: track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfff8eb,
+        emissive: 0xfff0d4,
+        emissiveIntensity: 1.9,
+        roughness: 0.2,
       }),
     ),
     velvet: track(
@@ -320,47 +334,47 @@ export function createClubMaterials(map: number): ClubMaterials {
         color: pal.velvet,
         bumpMap: velvetBump,
         bumpScale: 0.05,
-        roughness: 0.72,
+        roughness: 0.66,
         sheen: 0.85,
-        sheenColor: new THREE.Color(0xff9ec4),
+        sheenColor: new THREE.Color(0xffb4d2),
       }),
     ),
     glass: track(
       new THREE.MeshPhysicalMaterial({
-        color: 0x99d9ff,
+        color: 0xb5e6ff,
         roughness: 0.08,
         metalness: 0.05,
-        transmission: 0.62,
+        transmission: 0.58,
         transparent: true,
-        opacity: 0.82,
+        opacity: 0.84,
       }),
     ),
     doorWood: track(
       new THREE.MeshStandardMaterial({
-        color: 0x3f232c,
-        roughness: 0.45,
-        metalness: 0.18,
+        color: 0x7a424d,
+        roughness: 0.42,
+        metalness: 0.14,
       }),
     ),
     doorStaff: track(
       new THREE.MeshStandardMaterial({
-        color: 0x1b4d4a,
-        roughness: 0.35,
-        metalness: 0.42,
+        color: 0x2d7f78,
+        roughness: 0.34,
+        metalness: 0.34,
       }),
     ),
     stairMetal: track(
       new THREE.MeshStandardMaterial({
-        color: 0x3b4254,
-        roughness: 0.32,
-        metalness: 0.72,
+        color: 0x626e8a,
+        roughness: 0.3,
+        metalness: 0.66,
       }),
     ),
     neonPrimary: track(
       new THREE.MeshStandardMaterial({
         color: pal.neonA,
         emissive: pal.neonA,
-        emissiveIntensity: 2.2,
+        emissiveIntensity: 2.0,
         roughness: 0.2,
       }),
     ),
@@ -368,22 +382,22 @@ export function createClubMaterials(map: number): ClubMaterials {
       new THREE.MeshStandardMaterial({
         color: pal.neonB,
         emissive: pal.neonB,
-        emissiveIntensity: 2.2,
+        emissiveIntensity: 2.0,
         roughness: 0.2,
       }),
     ),
     neonExit: track(
       new THREE.MeshStandardMaterial({
-        color: 0x56ffb6,
-        emissive: 0x36f5a0,
-        emissiveIntensity: 2.8,
+        color: 0x66ffc2,
+        emissive: 0x42ffa8,
+        emissiveIntensity: 2.6,
         roughness: 0.15,
       }),
     ),
     ropeVelvet: track(
       new THREE.MeshStandardMaterial({
-        color: 0xc21d48,
-        roughness: 0.75,
+        color: 0xe02858,
+        roughness: 0.72,
         metalness: 0.05,
       }),
     ),

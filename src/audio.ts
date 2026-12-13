@@ -571,6 +571,31 @@ export class KTVAudio {
     } else if (name === "breaker") {
       p(140, 0, 0.12, 0.28, "sawtooth", 50);
       p(1600, 0.05, 0.16, 0.16, "noise");
+    } else if (name === "kick") {
+      p(170, 0, 0.14, 0.34, "sine", 42);
+      p(920, 0, 0.09, 0.24, "noise");
+    } else if (name === "parry") {
+      p(1320, 0, 0.11, 0.22, "triangle", 1980);
+      p(2480, 0.03, 0.14, 0.18, "sine", 1600);
+    } else if (name === "block") {
+      p(520, 0, 0.08, 0.2, "square", 320);
+      p(1800, 0, 0.05, 0.14, "noise");
+    } else if (name === "ko" || name === "finisher") {
+      p(210, 0, 0.22, 0.36, "sine", 48);
+      p(1400, 0, 0.12, 0.22, "noise");
+      p(880, 0.09, 0.18, 0.18, "triangle", 440);
+    } else if (name === "heal") {
+      p(660, 0, 0.1, 0.16, "sine", 880);
+      p(880, 0.08, 0.16, 0.18, "triangle", 1180);
+    } else if (name === "pickup") {
+      p(540, 0, 0.06, 0.14, "triangle", 820);
+    } else if (name === "hurt") {
+      p(160, 0, 0.16, 0.32, "sawtooth", 68);
+      p(700, 0, 0.1, 0.22, "noise");
+    } else if (name === "disco_drop") {
+      p(130, 0, 0.28, 0.36, "sine", 36);
+      p(2600, 0.02, 0.26, 0.26, "noise");
+      [0, 0.04, 0.09, 0.14].forEach((d, i) => p(1900 + i * 420, d, 0.12, 0.14, "triangle", 900));
     } else return;
     if (
       this.music &&

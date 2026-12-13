@@ -2,6 +2,20 @@
 
 Use [the tracker](docs/TRACKER.md) for proposals and ongoing tasks. Record shipped changes here.
 
+## 2026-12-13 · 3.0.0 — First-Person KTV Fighter Redesign
+
+- **First-Person View as Default**: Switched default camera mode to First-Person (`firstPerson = true`) on boot and lobby return while preserving optional 45° diorama switching from Lobby and Pause menu. Added dynamic FPS crosshair (color-coded for Enemies, NPCs, Devices, `CHỐT HẠ!`, `PHẢN ĐÒN!` and `🛡 ĐỠ ĐÒN`), hitmarker (`×`), directional damage arc, and circular rotating **Mini-Radar** (`116×116px`) showing walls, enemies, NPCs, ground weapons, healing drops, stairs and EXIT.
+- **Health Bars, Fair Survival & 60s K.O. System**: Replaced instant 2-touch game over with full **HP** (**Phúc/Bon `100 HP`**, **Gà `115 HP`**), `0.75s` hit i-frames, telegraphed `0.38s` enemy attack windups, **One-Slipper Second Wind** surviving the first lethal hit at `25 HP` with radial stun, and abundant healing drops (`+15–35 HP`). Added projected **overhead health bars** for all **6 Pursuers** (2/floor, adding Waiters & Lobby Guard) and all **6 Friendly NPCs** (`60 HP`). Both Enemies and NPCs can be **Knocked Out (K.O.)** — lying flat with dizzy stars, dropping weapons & healing packs immediately, and **reviving at `70% HP` after 60 seconds** (with round timer raised to `120s` standard / `95s` Penthouse).
+- **2-Slot Auto-Pickup Weapon Arsenal & FP Viewmodels**: Walking near weapons automatically equips Slot 1 or stows Slot 2 (`Q` / Scroll / `1–2` to swap, `LMB`/`F` melee, `RMB`/`G` throw). Expanded to **12 KTV weapons** with camera-mounted 3D PBR viewmodels: *Micro Karaoke*, *Chậu hoa KTV* (ceramic AoE burst), *Chai bia* (shatters on hit 1 into sharp *Cổ chai sắc*!), *Xô đá bia*, *Đĩa trái cây*, *Bình Shisha*, *Ghế bar VIP*, *Chân micro đứng* (190° wide cleave), *Bình chữa cháy* (exploding white foam blind cloud), *Dùi cui bảo vệ* (looted from Guards), *Giỏ khăn lạnh*, and *Tay không*.
+- **All 8 First-Person Fighter Mechanics (Group A + Group B)**:
+  - **Cú Đá Thành Long (`C`)**: Uninterruptible kick that breaches closed/slammed doors (`ĐẠP BUNG CỬA!`), shatters Guard blocks, boots foes into tables/hazards, and punts trolleys/weapons forward.
+  - **Heavy Charged Swing & Parkour Vault-Slam**: Hold `LMB` (`≥ 0.32s`) for `×1.6` guard-breaking heavy strike; attack mid-vault (`Shift` → `LMB`) for `×1.75` shockwave Vault-Slam.
+  - **Perfect Counter & Guard Disarm**: Countering during enemy `0.38s` windup negates damage, deals `×1.5`, stuns `2.0s`, and disarms Guards (dropping their `Dùi cui`).
+  - **Slapstick Finisher (`CHỐT HẠ!`)**: Instant K.O. on low-HP/stunned foes that heals **`+15 HP`** and snaps a priority-10 CCTV Polaroid.
+  - **Environmental Traps & KTV Hype (`🔥 Độ Quẩy`)**: Shoot/throw down overhead **Quả cầu Disco** (`95 DMG` AoE, `+10M Đ`), collapse Tầng 2 **Kệ rượu Bar**, and charge Hype to `100%` for **8s CHÁY PHỐ Overdrive** (`+25%` damage, faster swings, `+10 HP` bonus heal per K.O.).
+- **FPS-Scaled `28×28m` Map & Bright Zero-Deadzone Lighting**: Expanded all 5 venues to `28×28m` (`3.8m` ceiling, `3–4m` corridors, `2m` symmetrical double doors, 3-lane arenas & cover islands) with **real-space S-curve stairwells** (F2 North `z=5→2`, F1 South `z=22→25`, zero wall-clipping!) and general admissible multi-floor A*. Overhauled PBR material albedos (`35–55%`), studio PMREM env map, recessed `ledWhite` ceiling panels, perimeter LED skirting, `3×3` ceiling light grid per floor, soft player fill light, wide blackout flashlight, and user **Độ sáng (`80–150%`)** slider.
+- **Verification**: 42/42 Vitest (`sim3d.test.ts`), 4/4 Chrome WebGL (`browser3d.spec.ts`) + desktop (`1280×800`) & phone (`390×844`) visual screenshot review, 44-file release audit **3,250,866** built bytes (< 25 MB cap), pushed to `main` for GitHub Pages deployment.
+
 ## 2026-12-13 · 2.0.0 — Indie Mastery Update (All 7 Pillars)
 
 - **Diegetic VIP 303 Cold Open**: Added a non-blocking 2.8s foreground reveal of the VIP 303 bill vs. the 47.000Đ wallet (`20K + 20K + 5K + 2K`) with thermal printer and door-knock foley + VIP 303 door jiggle that dismisses instantly on movement or action.

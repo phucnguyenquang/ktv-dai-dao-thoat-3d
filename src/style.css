@@ -37,7 +37,16 @@ main * {
   pointer-events: auto;
 }
 #fxLayer,
-#vignette {
+#hpLayer,
+#vignette,
+#dmgArc,
+#crosshair {
+  position: fixed;
+  inset: 0;
+  pointer-events: none !important;
+}
+#hpLayer *,
+#crosshair * {
   pointer-events: none !important;
 }
 button {
@@ -468,16 +477,37 @@ footer {
 .actions {
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
-  bottom: max(22px, env(safe-area-inset-bottom));
+  bottom: max(18px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 10px;
+  gap: 7px;
+}
+.actRow {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
 }
 .actions button {
-  max-width: min(56vw, 240px);
+  max-width: min(44vw, 190px);
+  min-height: 40px;
+  padding: 6px 11px;
+  font-size: 13px;
   text-align: center;
-  line-height: 1.2;
+  line-height: 1.15;
+  pointer-events: auto;
+}
+#throwBtn.lit {
+  border-color: #ff8c5a;
+  color: #ffd3b8;
+  box-shadow: 0 4px 0 #0d061c, 0 0 12px #ff8c5a66;
+}
+#kickBtn.lit {
+  border-color: #63fcff;
+  color: #b8ffff;
+  box-shadow: 0 4px 0 #0d061c, 0 0 12px #63fcff66;
 }
 #brawl.lit {
   border-color: #ffdf45;
@@ -617,29 +647,19 @@ small {
   background: currentColor;
 }
 
-#hud:not(.eyes) :is(#diorama, #lockHint, #bearing),
+#hud:not(.eyes) :is(#lockHint, #bearing, #crosshair),
 #hud:not(.touch) #stick,
 #hud.eyes:not(.touch) #top button,
 #hud.touch #lockHint {
   display: none;
 }
-#hud.eyes::after, #bearing {
+#bearing {
   position: absolute;
   pointer-events: none;
   left: 50%;
   border-radius: 50%;
   box-shadow: 0 1px 5px #07020e;
-}
-#hud.eyes:has(#pauseLayer[hidden])::after {
-  content: "";
-  top: 50%;
-  width: 5px;
-  height: 5px;
-  transform: translate(-50%, -50%);
-  background: white;
-}
-#bearing {
-  bottom: 32px;
+  bottom: 22px;
   margin-left: -21px;
   width: 42px;
   height: 42px;
@@ -658,11 +678,291 @@ small {
   justify-content: safe center;
 }
 
+/* FPS Dynamic Crosshair, Hitmarker & Directional Damage Arc */
+#hud:has(#pauseLayer:not([hidden])) #crosshair {
+  display: none;
+}
+#xhDot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+}
+#xhRing {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  transform: translate(-50%, -50%);
+  transition: border-color 0.1s;
+}
+#crosshair.enemy #xhDot { background: #ff4566; }
+#crosshair.enemy #xhRing { border-color: #ff4566; }
+#crosshair.npc #xhDot { background: #5ff6ff; }
+#crosshair.npc #xhRing { border-color: #5ff6ff; }
+#crosshair.device #xhDot { background: #ffdf45; }
+#crosshair.device #xhRing { border-color: #ffdf45; }
+#crosshair.finisher #xhRing { border-color: #ff52b8; border-width: 3px; }
+#crosshair.counter #xhRing { border-color: #ffdf45; border-width: 3px; }
+#hitmarker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.7);
+  font-size: 32px;
+  line-height: 1;
+  color: #fff;
+  opacity: 0;
+  text-shadow: 0 0 10px #000;
+  transition: opacity 0.08s, transform 0.08s;
+}
+#hitmarker.hit { opacity: 1; transform: translate(-50%, -50%) scale(1.05); }
+#hitmarker.crit { opacity: 1; color: #ffdf45; transform: translate(-50%, -50%) scale(1.25); }
+#hitmarker.ko { opacity: 1; color: #ff52b8; transform: translate(-50%, -50%) scale(1.45); }
+#xhLabel {
+  position: absolute;
+  top: calc(50% + 22px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #fff6d6;
+  background: rgba(16, 10, 32, 0.78);
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+#xhLabel:empty { display: none; }
+#dmgArc {
+  top: 50%;
+  left: 50%;
+  inset: auto;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  border: 10px solid transparent;
+  border-top-color: rgba(255, 42, 85, 0.9);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 14px rgba(255, 42, 85, 0.85));
+}
+
+/* Player Health Bar + Hype ("Độ Quẩy") Panel */
+#hpPanel {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: min(260px, 46vw);
+  background: rgba(16, 10, 34, 0.86);
+  backdrop-filter: blur(8px);
+  border: 2px solid #7f59b8;
+  border-radius: 14px;
+  padding: 8px 12px;
+  display: grid;
+  gap: 5px;
+  pointer-events: none !important;
+}
+.hpRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+#slipperTag {
+  font-size: 11px;
+  color: #7effd4;
+}
+#slipperTag.lost {
+  color: #ff8aa4;
+  text-decoration: line-through;
+}
+.hpTrack {
+  position: relative;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+#hpTrail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  transition: width 0.25s ease-out;
+}
+#hpFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  transition: width 0.1s ease-out;
+}
+#hpFill.high { background: linear-gradient(90deg, #2be393, #5effb6); }
+#hpFill.mid { background: linear-gradient(90deg, #ff9d2e, #ffdf45); }
+#hpFill.low { background: linear-gradient(90deg, #ff244e, #ff6b8a); }
+.hypeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #ffd0f0;
+}
+.hypeTrack {
+  flex: 1;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+#hypeFill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ff9d2e, #ff4ca8);
+  transition: width 0.12s;
+}
+#hypeFill.overdrive {
+  background: linear-gradient(90deg, #5ef2ff, #ff4ca8, #ffdf45);
+}
+
+/* 2-Slot Auto-Pickup Weapon Dock */
+#weaponDock {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(112px, calc(env(safe-area-inset-bottom) + 102px));
+  display: flex;
+  gap: 8px;
+}
+.wSlot {
+  min-width: 128px;
+  min-height: 48px;
+  padding: 5px 22px 5px 10px;
+  border-radius: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: 12px;
+  opacity: 0.72;
+  position: relative;
+}
+.wSlot.active {
+  opacity: 1;
+  border-color: #ffdf45;
+  background: rgba(44, 22, 76, 0.92);
+  box-shadow: 0 3px 0 #0d061c, 0 0 14px rgba(255, 223, 69, 0.45);
+}
+.wSlot b { font-size: 12px; white-space: nowrap; }
+.wSlot small { font-size: 10px; color: #ffdf45; letter-spacing: 1px; }
+.wsKey {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 10px;
+  color: #bba5de;
+}
+
+/* Circular Rotating FPS Mini-Radar */
+#radarWrap {
+  position: absolute;
+  top: max(64px, calc(env(safe-area-inset-top) + 56px));
+  right: max(14px, env(safe-area-inset-right));
+  width: 116px;
+  height: 116px;
+  pointer-events: none !important;
+  display: grid;
+  place-items: center;
+}
+#radarCanvas {
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+}
+#radarTag {
+  position: absolute;
+  bottom: -14px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: #8ceeff;
+  text-shadow: 0 1px 4px #000;
+}
+
+/* Projected World-Space Overhead Health Bars (Enemies & NPCs) */
+.overheadHp {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 112px;
+  background: rgba(14, 10, 28, 0.84);
+  border: 1.5px solid rgba(255, 84, 118, 0.85);
+  border-radius: 8px;
+  padding: 3px 6px 4px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+}
+.overheadHp.npc {
+  border-color: rgba(95, 246, 255, 0.85);
+}
+.overheadHp.ko {
+  border-color: rgba(180, 175, 200, 0.65);
+  opacity: 0.85;
+}
+.overheadHp.windup {
+  border-color: #ffdf45;
+  box-shadow: 0 0 14px rgba(255, 64, 96, 0.9);
+}
+.overheadHp.blocking {
+  border-color: #63fcff;
+}
+.ohHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  line-height: 1.1;
+  margin-bottom: 3px;
+  white-space: nowrap;
+}
+.ohTag {
+  font-size: 9px;
+  color: #ffdf45;
+}
+.ohTrack {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.ohFill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff385c, #ff7a92);
+  border-radius: 999px;
+  transition: width 0.08s;
+}
+.overheadHp.npc .ohFill {
+  background: linear-gradient(90deg, #2ae6c2, #6ef4ff);
+}
+.overheadHp.ko .ohFill {
+  background: #8a86a0;
+}
+
 #hud.touch :is(#top, #toast, #chain, .actions, .popup3d, .bubble3d) {
   pointer-events: none;
 }
-#hud.touch .actions button, #hud.touch #top button {
+#hud.touch .actions button, #hud.touch #top button, #hud.touch .wSlot {
   pointer-events: auto;
+}
+#hud.touch #hpPanel {
+  left: max(12px, env(safe-area-inset-left));
+  bottom: max(144px, calc(env(safe-area-inset-bottom) + 138px));
+  width: min(200px, 48vw);
+  padding: 6px 9px;
 }
 #pauseLayer, dialog {
   overflow-y: auto;
@@ -670,7 +970,7 @@ small {
   justify-content: safe center;
 }
 #pauseLayer :is(h2, .mix, label), dialog :is(p, h2, .mix, label) { touch-action: pan-y; }
-#reduceMotion { width: 22px; height: 22px; }
+#reduceMotion, #showRadar { width: 22px; height: 22px; }
 .reduced *, .reduced *::after { transition: none; animation: none; }
 @media (max-width: 570px) {
   #record span { display: none; }
@@ -678,14 +978,28 @@ small {
   #viewMode { padding: 6px 8px; font-size: 13px; }
   aside { gap: 5px; }
   #top { gap: 5px; left: 8px; right: 8px; }
-  #stats { font-size: 12px; padding: 7px; }
-  #damageBill { position: absolute; top: 50px; right: 0; }
-  #hud.touch #toast { width: max-content; top: 100px; }
-  #hud.touch #chain { top: 65px; left: 8px; right: auto; }
-  #hud.touch .actions button { max-width: 44vw; font-size: 13px; }
+  #stats { font-size: 11px; padding: 6px 8px; }
+  #damageBill { position: absolute; top: 44px; left: 0; font-size: 11px; }
+  #radarWrap, #radarCanvas { width: 84px; height: 84px; }
+  #radarWrap { top: 56px; right: 8px; }
+  #hud.touch #toast {
+    left: 8px;
+    right: 102px;
+    transform: none;
+    max-width: none;
+    width: auto;
+    top: 60px;
+    font-size: 11px;
+    padding: 6px 10px;
+  }
+  #hud.touch #chain { top: 112px; left: 8px; right: auto; }
+  #hud.touch .actions button { max-width: 30vw; font-size: 11px; padding: 5px 8px; min-height: 38px; }
+  #weaponDock { right: 8px; bottom: 110px; gap: 5px; }
+  .wSlot { min-width: 96px; padding: 4px 18px 4px 7px; }
+  .wSlot b { font-size: 11px; }
   #hud.touch #bearing { bottom: 155px; }
-  #coldOpen { flex-direction: column; align-items: center; gap: 6px; bottom: 155px; }
-  #radioTicker { bottom: 150px; }
+  #coldOpen { flex-direction: column; align-items: center; gap: 6px; bottom: 238px; transform: translateX(-50%) scale(0.84); }
+  #radioTicker { bottom: 195px; }
 }
 @media (max-height: 500px) {
   #lobby { padding: 6px 16px 12px; }
@@ -696,9 +1010,12 @@ small {
   .pick b { font-size: 14px; }
   footer { gap: 5px; }
   #start { min-height: 40px; padding: 4px 22px; }
-  #hud.touch .actions { gap: 5px; bottom: 10px; }
-  #hud.touch .actions button { font-size: 13px; min-height: 44px; }
-  #hud.touch #toast { top: 66px; font-size: 12px; }
+  #radarWrap, #radarCanvas { width: 82px; height: 82px; }
+  #hud.touch #hpPanel { bottom: 122px; width: 178px; }
+  #weaponDock { bottom: 92px; }
+  #hud.touch .actions { gap: 5px; bottom: 8px; }
+  #hud.touch .actions button { font-size: 12px; min-height: 36px; }
+  #hud.touch #toast { top: 60px; font-size: 12px; }
   #coldOpen { bottom: 12px; transform: translateX(-50%) scale(0.84); }
   .cctvPreview { max-width: 170px; }
   .result { overflow-y: auto; justify-content: safe center; }

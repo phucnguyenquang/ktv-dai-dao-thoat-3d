@@ -1,79 +1,64 @@
-# 3D Game Rules and Balance
+# 3D Game Rules and Balance (First-Person KTV Fighter)
 
-Phúc, Gà and Bon have 47,000đ between them and a 4,880,000đ–128,880,000đ karaoke bill across **5 Saigon KTV venues** starting on **Tầng 3 (VIP Suites)**. Escape down through **Tầng 2 (Karaoke, Bar & DJ Booth)** to **Tầng 1 (Sảnh Lễ Tân)** and reach the neon glass `EXIT` doors before time expires (`90s` standard, `75s` in Đế Vương Penthouse).
+Phúc, Gà and Bon have 47,000đ between them and a 4,880,000đ–128,880,000đ karaoke bill across **5 Saigon KTV venues** starting on **Tầng 3 (VIP Suites)**. Escape down through **Tầng 2 (Đấu Trường Bar & Quầy DJ)** to **Tầng 1 (Đại Sảnh Lễ Tân)** and reach the 4m-wide glowing glass `EXIT` doors before time expires (`120s` standard, `95s` in Đế Vương Penthouse).
 
-## Current play
+## First-Person Default & View Switching
 
-The default 45° diorama uses screen-relative movement, wall cutaway and a world-space guide arrow. Escape toggles pause in this view. Each round opens with a non-blocking 2.8s diegetic VIP 303 Cold Open showing the bill vs. the 47,000đ wallet alongside door-knock foley, dismissing immediately on movement or action. Pursuers activate immediately upon floor progression (or on clock thresholds on slow runs) and radio downstairs as you descend.
+- **First-person (FPS) is the default view** on both desktop and mobile touch. Returning to the lobby keeps FPS active; players can opt into the classic **Góc nhìn 45°** diorama from the lobby toggle or mid-run from the Pause menu (`Esc`), with both views running on one shared simulation.
+- **Desktop FPS**: Mouse turns and aims; `WASD` moves relative to facing; dynamic center crosshair highlights enemies (red), NPCs (mint), devices (gold), **CHỐT HẠ!** finishers, **PHẢN ĐÒN!** counter windows and **🛡 ĐỠ ĐÒN** blocks; hitmarker (`×`) and directional red damage arc give instant combat clarity.
+- **Touch FPS**: Left virtual stick moves, right-side swipe rotates camera, dedicated touch buttons control **Đánh**, **Ném**, **Đá**, **Nhảy**, **Tương tác**, **Chiêu** and **2-Slot Weapon Dock**.
+- **Settings & Readability**: Pause & Help panels expose **Độ sáng** (`80–150%`, default `110%`), **Độ nhạy** (`25–200%`), **Mini-Radar** toggle (circular rotating top-right radar showing walls, enemies, NPCs, ground weapons, heals & stairs/EXIT), and **Giảm chuyển động**.
 
-### Desktop first person
+## FPS-Scaled 3-Floor S-Curve Architecture (`28 × 28 m`, `3.8 m` Ceiling)
 
-In the lobby, select **Góc nhìn thứ nhất** then **Bắt đầu với chuột**. Mouse motion turns and tilts the view. W/S moves forward and backward, A/D strafes and the bottom compass points to the next waypoint. Looking up or down does not change movement speed. Assisted throws leave facing unchanged. F or left click throws a held prop or performs a melee shove (never accidentally picking up a ground prop); E handles contextual door slams, NPC assists and prop pickups (choosing the closer target when both are in range). R dismisses the video call while the pointer is locked.
+Corridors are `3–4 m` wide with **`2 m` symmetrical double doors**, tactical cover islands, bright `3×3` per-floor ceiling light grids, floor LED skirting strips, and **real-space S-curve stairwells** (zero wall-clipping!):
 
-Escape or loss of mouse capture pauses the run. Select **Chạy tiếp** to recapture the mouse or **Chơi tiếp ở góc nhìn 45°** to continue the same round in the diorama. Retry keeps the current view. Returning to the lobby resets the selection. The desktop HUD hides the virtual joystick.
+- **Tầng 3 (Floor index 2 — Khu Phòng VIP & Đại Lộ Neon)**: Start in spacious **VIP 303** (`x=10..17, z=20..26`) with starter **Micro Karaoke** and **Chậu hoa KTV** immediately in sight, wide double doorway into the 3-lane Neon Boulevard (VIP 301 Singing Room left, Central Neon Boulevard middle, Pantry/Service right), descending North at `z = 5 → 2`.
+- **Tầng 2 (Floor index 1 — Đấu Trường Bar & Quầy DJ)**: Land at the real-space North stair foyer (`z = 2`) and fight Southward around the open **Central Island Bar** (`x=11..16, z=13..14`), **DJ Vinahouse Booth**, collapsible **Bar Wine Rack**, overhead droppable **Disco Ball**, and East service flank to the South stairs at `z = 22 → 25`.
+- **Tầng 1 (Floor index 0 — Đại Sảnh Lễ Tân & Cửa Kính EXIT)**: Land at the South foyer (`z = 25`) and charge Northward down the 4m red carpet lined with marble columns, vaultable velvet stanchions, flower pots, East Reception Desk, and the 4m-wide glowing glass `EXIT` overlooking rain-lit Saigon streets.
 
-### Touch input
+## Health (HP), Survival & 60-Second K.O. System
 
-Tap **Góc nhìn thứ nhất** and **Bắt đầu**. The left stick moves the player while a right-side swipe controls look. A third contact can trigger a skill, jump or contextual action. Camera drags cannot trigger a shove or pickup. Cancelled contacts, rotation and lost focus clear the associated input. Touch play uses the pause button without requesting mouse lock.
+- **Player HP**: **Phúc** `100 HP`, **Gà** `115 HP`, **Bon** `100 HP`. Taking damage grants `0.75s` invulnerability frames and slight separation knockback so enemies cannot body-block or melt the player instantly.
+- **Telegraphed Enemy Strikes**: Pursuers wind up visibly (`0.38s` red/gold pulse halo) before striking for moderate damage (`Waiter 12`, `Accountant 14`, `Manager 16 / Lunge 22`, `Guard 20`) with `1.25–1.5s` cooldowns.
+- **One-Slipper Second Wind (`Rớt Dép Bảo Mạng`)**: The first lethal hit drops one *dép tổ ong*, leaves you at **`25 HP`**, grants `2.2s` protection and blasts nearby pursuers back (`2.0s` stun). *(Disabled when the `Mất sẵn 1 dép` Heat modifier is active.)*
+- **Healing Sources**: Fruit pickups (`+20 HP`), Energy drinks (`+15 HP` + speed), Hân Giữ Dép assist (`+35 HP` + restores slipper), Slapstick Finishers (`+15 HP`), Hype Overdrive K.O.s (`+10 HP`), and green healing packs dropped by every knocked-out Enemy & NPC (`+20–30 HP`).
+- **Overhead Health Bars & Knockouts (K.O.) for Enemies AND NPCs**:
+  - **6 Pursuers (2 per floor)**: *Quản lý* (`100 HP`), *Phục vụ T3* (`65 HP`), *Bảo vệ Bar* (`125 HP`), *Phục vụ Bar* (`65 HP`), *Kế toán trưởng* (`85 HP`), *Bảo vệ Sảnh* (`110 HP`).
+  - **6 Friendly NPCs (2 per floor, `60 HP` each)**: Press `E` for their peaceful assist (`0Đ` bill), **OR** fight/throw weapons to **Hạ gục (K.O.)** them (`+2,000,000Đ` bill) and claim their signature loot & heal drop!
+  - **60-Second Revive**: Any knocked-out Enemy or NPC lies flat on the floor with orbiting dizzy stars and a live countdown tag (`💤 48s`), dropping loot & healing immediately. After **`60 seconds`**, they revive at **`70% HP`** and radio an alert to resume pursuit!
 
-The help and pause panels expose **Độ nhạy** (25–200%, default 100%) and **Giảm chuyển động** (initially follows the device preference). The saved settings affect both views where applicable. Reduced motion suppresses shake, decorative effects, FOV kick, banking tilt and lobby orbit. Player turns and vault height remain responsive.
+## Auto-Pickup 2-Slot Weapon Arsenal (12 KTV Weapons)
 
-See the [tracker](TRACKER.md) for current verification status.
+Walking within `1.35 m` of any ground weapon **automatically equips it** into Slot 1 (if empty) or stows it in Slot 2; breaking or throwing your active weapon auto-promotes Slot 2. Swap slots with `Q` / Scroll Wheel / `1–2`; swap with a ground weapon when both slots are full via `E`.
 
-## 3-Floor Architecture
+| Weapon | Melee (`LMB`/`F`) | Throw (`RMB`/`G`) | Durability | Special |
+| --- | --- | --- | --- | --- |
+| **Tay không** | `16 DMG` | — | ∞ | Fast punch & shove |
+| **Micro Karaoke** | `24 DMG` (0.34s) | `42 DMG` | `6` | Sonic feedback splash stun (`2.6m`); Gà deals `+20%` |
+| **Chậu hoa KTV** | `44 DMG` (heavy) | `64 DMG` | `2` | Ceramic AoE burst (`2.5m`, `2.1s` stun), breaks guard |
+| **Chai bia** | `32 DMG` | `48 DMG` | `2` | Hit 1 shatters into **Cổ chai sắc** (`50 DMG`, `0.28s`!) |
+| **Xô đá bia** | `30 DMG` (cleave) | `44 DMG` | `3` | Slippery puddle (electrifiable via breaker!) |
+| **Đĩa trái cây** | `26 DMG` (cleave) | `38 DMG` | `3` | Slippery puddle; deliverable while wearing apron |
+| **Bình Shisha** | `38 DMG` (heavy) | `48 DMG` | `2` | `5.5s` smoke cloud blocking LOS & flashlight |
+| **Ghế bar VIP** | `52 DMG` (heavy cleave) | `68 DMG` | `3` | Massive knockback smashing enemies through tables |
+| **Chân micro đứng** | `32 DMG` (`2.75m` wide) | `48 DMG` | `5` | 190° wide multi-target crowd sweep |
+| **Bình chữa cháy** | `42 DMG` (heavy) | `58 DMG` | `3` | Throw explodes in `3.8m` white foam cloud (`4.8s` blind) |
+| **Dùi cui bảo vệ** | `36 DMG` | `52 DMG` | `10` | Dropped by disarmed/K.O.'d Guards |
+| **Giỏ khăn lạnh** | `22 DMG` | `34 DMG` | `3` | Blinds Guard flashlight for `3.2s` |
 
-- **Tầng 3 (Floor index 2 — VIP Suites)**: Dim warm brass lighting, tufted velvet booths, low glass tables (`vaultable`), hinged VIP room doors. The player starts between a vaultable glass bill table and a booth in VIP 303. Follow the carpet through the hinged door into the corridor. The manager starts outside the suite.
-- **Tầng 2 (Floor index 1 — Karaoke & Bar)**: Neon cyan/magenta hallway, central bar counter, `STAFF` shortcut door, Guard patrol with 3D SpotLight flashlight cone. Connected to Tầng 3 and Tầng 1 by a staircase and an escalator.
-- **Tầng 1 (Floor index 0 — Sảnh Lễ Tân)**: Bright dark-marble lobby, velvet stanchion ropes (`vaultable`), reception desk, Accountant patrol, and the glowing `EXIT` glass doors.
-- **Landings**: Stairs and escalators place the player at the far end of the next floor. Cross the bar area on Tầng 2 and the reception hall on Tầng 1. The arrow guides you to the current stair entrance before switching floors.
-- **Transition timing** — Entry row 3 smoothly descends to row 21 on the floor below via continuous `StairTransit` (`0.85s` staircase, `0.62s` down-escalator with `1.5s` `1.4×` boost, `1.35s` up-escalator) with zero camera jump, dual-floor visibility during transit, and `0.9s` post-landing cooldown. Occupied landings nudge 1 cell sideways when walkable. Pursuers use the same continuous stair transit.
+## 8 First-Person Fighter Mechanics
 
-## Controls & 3D Mechanics
+1. **Cú Đá Thành Long (`C` / Đá button)**: Uninterruptible kick (`0.62s` CD) that **breaches slammed/closed doors** (`ĐẠP BUNG CỬA!`, `42 DMG` + `2.2s` stun behind the door), shatters Guard blocks, boots enemies into glass tables/hazards, and punts parked trolleys or ground weapons like projectiles.
+2. **Heavy Charged Swing & Parkour Vault-Slam**: Hold `LMB` (`≥ 0.32s`) to raise your weapon and unleash a `×1.6 DMG` guard-breaking Heavy Swing; attack mid-vault (`Shift` → `LMB`) for a `×1.75 DMG` `2.6m` shockwave Vault-Slam.
+3. **Perfect Counter & Disarm**: Striking or kicking an enemy during their `0.38s` red attack windup cancels the attack, deals `×1.5 DMG`, stuns `2.0s`, grants `+25` Hype, and **disarms Guards** (dropping their `Dùi cui`!).
+4. **Slapstick Finisher (`CHỐT HẠ!`)**: Striking a low-HP (`≤ 32%`) or stunned (`≤ 48%`) target executes an instant K.O., heals **`+15 HP`**, adds `+25` Hype, and captures a priority-10 CCTV Polaroid snapshot.
+5. **Transforming Bar Weapons**: `Chai bia` shatters into `Cổ chai sắc`, `Chân micro đứng` sweeps multiple foes, `Bình chữa cháy` blasts blinding foam.
+6. **Distinct Enemy Archetypes**: Fast *Phục vụ* skirmishers, lunging *Quản lý*, guard-blocking *Bảo vệ* (raises `🛡 ĐỠ ĐÒN` after 2 rapid light hits — break with Kick/Heavy/Throw), and trap-laying *Kế toán trưởng*.
+7. **Environmental Traps**: Throw upward at overhead **Quả cầu Disco** (`Tầng 3` & `Tầng 2`) to drop them for **`95 DMG` AoE** (`+10M Đ` bill); smash/kick the Tầng 2 **Kệ rượu Bar** (`rack_1`) to collapse a `3m` wine hazard (`+6M Đ`), alongside Electrified Puddles, Iced Escalators, Trolley Door-Breaching, DJ Vinahouse Drop, and VIP 301 Party Distraction.
+8. **KTV Hype (`🔥 Độ Quẩy`)**: Combat charges `0 → 100%`, igniting **8s CHÁY PHỐ Overdrive** (`+25%` damage, `×0.76` faster attack speed, `+12%` move speed, `+10 HP` bonus heal per K.O., and high-energy Vinahouse remix).
 
-- **Move**: `WASD` / Arrow keys / touch joystick.
-- **Brawl / Throw (`F` / Left-Click / Đập-Xô button)**:
-  - **Melee Shove / Slap**: Directional forward shove (`hasLineOfSight3D` required; blocked by walls and closed doors) staggers nearby pursuers (`0.95s`) with knockback, followed by `1.8s` of post-recovery poise immunity (`KHÁNG ĐẨY!`) so repeated input cannot stunlock indefinitely. Knocking a pursuer into a VIP glass table shatters it (`+5,000,000Đ` damage bill, `2.5s` stun, opens a walkable shortcut). Never hijacked by nearby ground props.
-  - **Pushable Service Trolleys**: Parked 2-tier brass KTV service trolleys on Tầng 3 and Tầng 2 can be launched down the corridor with `E` (`Đẩy xe phục vụ`) or `F` to bowl over pursuers (`2.4s` stun) and smash glass tables.
-  - **Throw Held KTV Props** (picked up via `E`, thrown via `F` / Left-Click with soft auto-aim & floor reticle):
-    - **Xô đá bia** (`1.2M Đ`): `2.2s` stun + `6s` slippery ice-water puddle.
-    - **Đĩa trái cây** (`2.0M Đ`): `2.0s` stun + `6s` slippery puddle.
-    - **Bình Shisha** (`3.5M Đ`): `1.8s` stun + `5.2s` 3D smoke cloud blocking pursuer sight & Guard flashlight.
-    - **Giỏ khăn lạnh** (`0.8M Đ`): `1.8s` stun + blinds Guard flashlight for `2.8s`.
-  - **Friendly NPC (Đào) Reactions**: Hitting/throwing at friendly NPCs forfeits their assist, adds `+1,000,000Đ` to the damage bill, and makes them panic-run (bumping and stalling pursuers). Hitting **My Livestream** enrages the Manager; hitting **Nhi Xe Đẩy** launches a runaway service trolley that bowls over pursuers (`2.4s` stun).
-  - **Destructible & Interactive Environment**: Smash VIP glass tables (`+5M Đ`), strike **Tủ cầu dao điện** (1/floor, `+3M Đ`) to trigger a `6s` floor blackout, or smash **Dàn loa KTV** (1/floor, `+8M Đ`) for a `4.2m` mic-feedback stun wave (`2.2s`).
-  - **Dynamic Damage Bill**: All broken props, tables, devices and NPC mishaps accumulate into `damageBill`, displayed live on the HUD and totaled on the exported thermal receipt PNG.
-- **Vault (`Shift` / `V` / Nhảy button)**: When adjacent to a low obstacle (`sofa`, `table`, `rope`, height ≤ 0.9m), leap over it in a 0.42s arc with a brief speed boost. Pursuers must route around.
-- **Slam Door / Pick Up / Interact (`E` / Context button)**:
-  - Near an open hinged 3D door: **slam it shut** (`slammed`), knocking back adjacent pursuers and locking the door for **2.2 seconds** while pursuers rattle it open.
-  - Near a ground prop: **pick it up** (`Nhặt ... · E`). When both a door and a ground prop are within range, `E` selects the closer target.
-  - Near an NPC: trigger their KTV assist.
-- **Signature Skill (`Space` / Chiêu button)**:
-  - **Phúc** (*Đại gia tốc độ*): 4s of +80% speed and capture protection.
-  - **Gà** (*Giọng ca hủy diệt*): Stuns Manager for 4s and nearby pursuers (within 5m on the same floor) for 2s.
-  - **Bon** (*Mưa tiền âm phủ*): Lures active pursuers to the activation point for 5s with capture protection.
-  - **×2 Recharge**: Reaching a `×2` pickup chain recharges a spent skill once per run.
+## Ranks, Heat Modifiers & Viral Receipt 2.0
 
-## Pursuers & Survival
-
-- **One-Slipper Rescue**: First capture drops one *dép tổ ong*, stuns nearby pursuers for 1.5s, and grants 2.5s of protection. Second capture or timeout ends the run.
-- **Quản lý (Manager)**: Active immediately on Tầng 3, investigates VIP 303 and transitions across `routine`, `investigate`, `pursuit`, `search` (on losing sight around corners/closed doors) and `recovery`; triggers a brief straight-corridor lunge (`1.22×`).
-- **Bảo vệ (Guard)**: Activates immediately upon reaching Tầng 2 (or at 60s remaining on slow runs) with a 3D flashlight cone that triggers a whistle alert (`spot`) if it catches you un-disguised.
-- **Kế toán trưởng (Accountant)**: Activates immediately upon reaching Tầng 1 (or at 30s remaining on slow runs) and drops a 3.2s curling receipt tripwire (`-35%` speed if stepped on). Time pressure escalates pursuer speed (`+6%` below 50s, `+12%` below 25s).
-
-## Scoring, Ranks, Heat & Daily Run
-
-- Mic `+200`, Fruit `+100` (chain within 8s for `×1 → ×1.5 → ×2`), Beer Cap `+50`, Clock `+5s` (max 2), Escape bonus `1000 + 20 × floor(clock)` multiplied by active **Heat Modifiers** (`×1.00 → ×2.40`).
-- **Five club venues**: **Kim Cương** (`18.680.000Đ`), **Thiên Đường** (`28.880.000Đ`), **Hoàng Gia** (`48.680.000Đ`), **Quán Hẻm** (`4.880.000Đ`), and **Đế Vương Penthouse** (`128.880.000Đ`, 75s high-stakes timer), plus deterministic **★ Bill Hôm Nay** daily seed and shareable `#run=` challenge URLs with personal-best Ghost Runner playback.
-- **Systemic Chaos Combos**:
-  - **Electrified Puddle**: Smash a floor breaker (`Tủ cầu dao điện`) while a beer/fruit puddle is active to electrify it and zap pursuers (`2.8s` stun, `+1.5M Đ`).
-  - **Iced Escalator**: Throw a beer bucket or fruit tray near a stair/escalator entrance (`< 2.4m`) to tumble pursuers for `2.6s`.
-  - **Trolley Breaching Ram**: Launch a service trolley into a closed/slammed door to blast it open (`+1.8M Đ`) and knock out pursuers behind it (`2.6s` stun).
-  - **Blind/Smoke Friendly-Fire**: Inside shisha smoke or blackout, colliding pursuers stagger each other (`1.8s`), and an enraged/lunging Manager can crash through VIP glass tables himself (`+5M Đ` still billed to the player).
-  - **Quầy DJ Vinahouse Drop**: Strike or press `E` at the Tầng 2 DJ turntable (`+4.5M Đ`) to dance-stun pursuers within `5.5m` for `3.2s` and trigger a Vinahouse speed boost.
-  - **VIP 301 Singing Crowd & Waiter Tray Delivery**: Entering VIP 301 wakes cheering guests who stall pursuing staff for `2.0s`; wearing Vy's apron while holding a fruit tray or beer bucket lets you press `E` near VIP 303 / VIP 301 / Bar to deliver it (`+5s` disguise, `+300` pts, `0Đ` damage).
-- **Hero Passives**:
-  - **Phúc**: *Parkour nối đà* (`0.45s` vault cooldown + `1.5s` `+35%` post-vault speed burst).
-  - **Gà**: *Hét bể kính* (golden mic pickups and `Space` scream shatter intact VIP glass tables nearby).
-  - **Bon**: *Thẻ đen pha-ke* (press `E` facing a pursuer once per floor to make them bow for `1.9s` with `0Đ` damage).
-- **Dual Playstyle Ranks & Viral Receipt 2.0**: Clean zero-contact runs earn **S+ BÓNG MA KHÔNG DẤU VẾT** (`+800` bonus), while chained slapstick runs (`×2–×5` Thành Long Chaos Combo) earn **S+ THÀNH LONG SÀI GÒN**. Exported thermal receipt PNGs include itemized `damageLog` lines, a live 3D **CCTV Polaroid Snapshot** captured at peak chaos, rubber-stamped rank/par medals, and a shareable `#run=` challenge code.
-- **Lý Do Chưa Trả (Heat Modifiers)**: Stackable pre-run handicaps (*Say 70%*, *Mất sẵn 1 dép*, *Cúp điện toàn quán*, *Bộ đàm truy nã*) for up to `×2.4` escape score multiplier.
+- **3 Top `S+` Archetypes**: **BÓNG MA KHÔNG DẤU VẾT** (zero damage/combat clean escape), **CHIẾN THẦN KTV SÀI GÒN** (`≥ 5 K.O.` or `≥ 4 K.O.` + Parry/Heat), and **THÀNH LONG SÀI GÒN** (systemic chaos combos).
+- **Receipt PNG 2.0** records `K.O.`, `Phản đòn`, `Chốt hạ`, itemized compensation log, live CCTV Polaroid snapshot, slipper credit, and `#run=` challenge hash.

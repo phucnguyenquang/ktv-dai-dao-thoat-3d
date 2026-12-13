@@ -1,8 +1,8 @@
 import {
   cellKey,
+  FLOOR_HEIGHT,
   GRID_D,
   GRID_W,
-  STAIR_ROW_SHIFT,
   type Level3D,
   type StairLink,
 } from "./level3d";
@@ -19,7 +19,7 @@ export const dist2D = (
 ) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export const dist3D = (a: Node3D, b: Node3D) =>
-  Math.hypot(a.x - b.x, a.z - b.z, (a.floor - b.floor) * 4.2);
+  Math.hypot(a.x - b.x, a.z - b.z, (a.floor - b.floor) * FLOOR_HEIGHT);
 
 export function isCellWalkable(
   level: Level3D,
@@ -58,7 +58,10 @@ export function hasLineOfSight3D(
     const fz = a.z + ((b.z - a.z) * i) / steps;
     const k = cellKey(a.floor, Math.round(fx), Math.round(fz));
     const door = level.doorCells.get(k);
-    if (door && (door.state === "closed" || (door.state === "slammed" && door.lockedUntil > t))) {
+    if (
+      door &&
+      (door.state === "closed" || (door.state === "slammed" && door.lockedUntil > t))
+    ) {
       return false;
     }
     const obs = level.cells.get(k);
@@ -68,7 +71,8 @@ export function hasLineOfSight3D(
 }
 
 /**
- * Multi-floor 3D A* pathfinding across floors via stairs/escalators.
+ * General Multi-floor 3D A* pathfinding across floors via real-space S-curve stairs/escalators.
+ * Uses an admissible stair-aware heuristic valid for any stair entrance/landing positions.
  */
 export function findPath3D(
   level: Level3D,
@@ -110,19 +114,42 @@ export function findPath3D(
   };
   for (const st of level.stairs) linkStair(st);
 
+  // Admissible stair-aware lower-bound heuristic for arbitrary S-curve layouts.
+  const manhattan = (ax: number, az: number, bx: number, bz: number) =>
+    Math.abs(ax - bx) + Math.abs(az - bz);
+
+  const floorDistCache = (n: Node3D): number => {
+    if (n.floor === goalNode.floor) {
+      return manhattan(n.x, n.z, goalNode.x, goalNode.z);
+    }
+    const stepDir = goalNode.floor < n.floor ? -1 : 1;
+    const nextFloor = n.floor + stepDir;
+    let best = Infinity;
+    for (const st of level.stairs) {
+      if (stepDir === -1 && st.fromFloor === n.floor && st.toFloor === nextFloor) {
+        const d1 = manhattan(n.x, n.z, st.x, st.z) + 2;
+        const d2 =
+          nextFloor === goalNode.floor
+            ? manhattan(st.x, st.landingZ, goalNode.x, goalNode.z)
+            : 16; // minimum distance across floor 1 (z=2 -> z=22)
+        if (d1 + d2 < best) best = d1 + d2;
+      } else if (stepDir === 1 && st.toFloor === n.floor && st.fromFloor === nextFloor) {
+        const d1 = manhattan(n.x, n.z, st.x, st.landingZ) + 3;
+        const d2 =
+          nextFloor === goalNode.floor
+            ? manhattan(st.x, st.z, goalNode.x, goalNode.z)
+            : 16;
+        if (d1 + d2 < best) best = d1 + d2;
+      }
+    }
+    return best < Infinity ? best : Math.abs(n.floor - goalNode.floor) * 8;
+  };
+
   const open: { key: string; node: Node3D; f: number }[] = [
-    { key: startKey, node: startNode, f: 0 },
+    { key: startKey, node: startNode, f: floorDistCache(startNode) },
   ];
   const gScore = new Map<string, number>([[startKey, 0]]);
   const cameFrom = new Map<string, { key: string; node: Node3D }>();
-
-  // Unfold the floors so each stair entry and its landing share a row.
-  // A link costs at least two steps in either direction.
-  const row = (n: Node3D) => n.z + n.floor * STAIR_ROW_SHIFT;
-  const heuristic = (n: Node3D) =>
-    Math.abs(n.x - goalNode.x) +
-    Math.abs(row(n) - row(goalNode)) +
-    Math.abs(n.floor - goalNode.floor) * 2;
 
   const dirs = [
     [1, 0],
@@ -132,7 +159,7 @@ export function findPath3D(
   ];
 
   let iter = 0;
-  while (open.length && iter++ < 2200) {
+  while (open.length && iter++ < 4200) {
     let best = 0;
     for (let i = 1; i < open.length; i++) {
       if (open[i].f < open[best].f) best = i;
@@ -178,7 +205,7 @@ export function findPath3D(
       if (tentative < (gScore.get(nk) ?? Infinity)) {
         gScore.set(nk, tentative);
         cameFrom.set(nk, { key: cur.key, node: cur.node });
-        open.push({ key: nk, node: next, f: tentative + heuristic(next) });
+        open.push({ key: nk, node: next, f: tentative + floorDistCache(next) });
       }
     }
   }

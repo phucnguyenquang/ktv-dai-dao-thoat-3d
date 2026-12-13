@@ -85,6 +85,20 @@ const copy = {
     "Alo Bảo vệ! Thằng mặc áo xịn vừa lao xuống Tầng 2!|Báo động Tầng 2! Khách VIP 303 mang theo 47 nghìn chạy rồi!|Đóng quầy Bar lại! Nó vừa sập cửa vô mặt anh!",
   radio1:
     "Alo Kế toán! Chặn cửa kính EXIT ngay, khách đang xuống Sảnh!|Thu ngân ơi in bill dự phòng đi, nó sắp ra tới đường rồi!|Báo động đỏ Tầng 1! Khóa cửa kính lại liền!",
+  ko_enemy:
+    "Cho nằm sàn đếm sao luôn!|Xỉu ngang giữa hành lang VIP!|Ngủ 1 phút dậy tính tiền tiếp nha sếp!|Đo ván tập một, để anh chạy trước!",
+  ko_npc:
+    "Xin lỗi em, anh đang vội trốn bill!|Cho em nghỉ giải lao 1 phút nha!|Nằm xuống nghỉ mệt xíu đi em ơi!",
+  parry:
+    "Gạt tay điêu luyện như phim Hồng Kông!|Phản đòn chuẩn từng mili giây!|Cướp dùi cui của bảo vệ luôn mới ghê!",
+  kick:
+    "Cú đá Thành Long phá nát cánh cửa!|Đạp bay cả hóa đơn lẫn nhân viên!|Cửa này bản lề yếu quá quán ơi!",
+  finisher:
+    "Đòn chốt bill quá mượt! Hồi máu ngay!|Hạ đo ván chuẩn điện ảnh Sài Gòn!|Chụp lại tấm CCTV này liền!",
+  disco:
+    "Rụng nguyên quả cầu Disco 10 triệu!|Đèn sân khấu sập luôn rồi sếp ơi!|Chơi lớn rớt trần quán luôn!",
+  hype:
+    "CHÁY PHỐ RỒI! VINAHOUSE TỚI BẾN!|Lên nóc nhà! Không ai cản nổi đại gia 47K!",
 };
 export type Cue = keyof typeof copy;
 export const dialogueCount = new Set(
