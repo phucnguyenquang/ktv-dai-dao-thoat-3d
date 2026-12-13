@@ -11,9 +11,21 @@ const STAIR_LANDING_Z = GRID_D - 3;
 export const STAIR_ROW_SHIFT = STAIR_LANDING_Z - STAIR_ENTRY_Z;
 export const FLOOR_HEIGHT = 4.2;
 export const FLOORS = 3; // 2 = Tầng 3 (VIP), 1 = Tầng 2 (Karaoke & Bar), 0 = Tầng 1 (Sảnh & EXIT)
+export const VENUE_COUNT = 5; // 0: Kim Cương, 1: Thiên Đường, 2: Hoàng Gia, 3: Quán Hẻm, 4: Đế Vương Penthouse
 
 export type ObstacleKind = "wall" | "sofa" | "table" | "bar" | "rope" | "pillar";
-export type EnvDeviceKind = "breaker" | "speaker";
+export type EnvDeviceKind = "breaker" | "speaker" | "dj";
+
+export interface RoomZone {
+  id: string;
+  floor: number;
+  name: string;
+  kind: "vip_303" | "vip_singing" | "pantry" | "dj_booth" | "bar" | "service" | "lobby";
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+}
 
 export interface Obstacle3D {
   id: string;
@@ -66,6 +78,7 @@ export interface Level3D {
   doors: Door3D[];
   stairs: StairLink[];
   devices: EnvDevice3D[];
+  zones: RoomZone[];
   /** Quick lookup: key = cellKey(floor, x, z) -> obstacle kind */
   cells: Map<string, Obstacle3D>;
   doorCells: Map<string, Door3D>;
@@ -81,7 +94,7 @@ export const cellKey = (floor: number, x: number, z: number) =>
  * Floor 2 (Tầng 3 VIP) -> Stairs/Escalator -> Floor 1 (Tầng 2 Karaoke & Bar) -> Stairs/Escalator -> Floor 0 (Tầng 1 Sảnh & EXIT).
  */
 export function buildLevel3D(map: number): Level3D {
-  const m = ((map % 3) + 3) % 3;
+  const m = ((map % VENUE_COUNT) + VENUE_COUNT) % VENUE_COUNT;
   const obstacles: Obstacle3D[] = [];
   const doors: Door3D[] = [];
   const cells = new Map<string, Obstacle3D>();
@@ -182,8 +195,8 @@ export function buildLevel3D(map: number): Level3D {
 
   // --- FLOOR 2 (Tầng 3: VIP Suites) ---
   const vip = VIP_ROOM;
-  const f2DoorB = [15, 4][m % 2];
-  buildDivider(2, vip.doorZ, [m === 1 ? 3 : 5, vip.doorX], 17);
+  const f2DoorB = [15, 4, 15, 13, 5][m];
+  buildDivider(2, vip.doorZ, [m === 1 || m === 4 ? 3 : 5, vip.doorX], 17);
   for (const x of [vip.left, vip.right]) {
     for (let z = vip.doorZ + 1; z < GRID_D - 1; z++)
       addObs(2, x, z, 1, 1, vip.ceiling, "wall");
@@ -202,10 +215,21 @@ export function buildLevel3D(map: number): Level3D {
   addObs(2, 6, 11, 3, 1, 0.62, "table", true);
   addObs(2, vip.billX, vip.billZ, 2, 1, vip.tableHeight, "table", true);
   addObs(2, 14, 6, 2, 1, 0.78, "sofa", true);
+  // Venue-specific modular room additions (Quán Hẻm & Đế Vương Penthouse)
+  if (m === 3) {
+    // Quán Hẻm: extra cozy beer table in VIP 301 & tight alley sofa near stairs
+    addObs(2, 2, 11, 2, 1, 0.62, "table", true);
+    addObs(2, 16, 11, 2, 1, 0.78, "sofa", true);
+  } else if (m === 4) {
+    // Đế Vương Penthouse: twin champagne glass tables & marble columns
+    addObs(2, 15, 19, 2, 1, 0.62, "table", true);
+    addObs(2, 10, 6, 2, 1, 0.62, "table", true);
+    addObs(2, 12, 5, 1, 1, 3.0, "pillar", false);
+  }
 
   // --- FLOOR 1 (Tầng 2: Karaoke & Central Bar) ---
-  buildDivider(1, 17, [6, 13], 17);
-  buildDivider(1, 10, [4, 15], 2);
+  buildDivider(1, 17, m === 3 ? [5, 12] : [6, 13], 17);
+  buildDivider(1, 10, m === 4 ? [5, 14] : [4, 15], 2);
   // Central neon bar island (non-vaultable tall bar counter + vaultable booths)
   addObs(1, 8, 13, 4, 2, 1.35, "bar", false);
   addObs(1, 3, 14, 2, 1, 0.78, "sofa", true);
@@ -213,9 +237,15 @@ export function buildLevel3D(map: number): Level3D {
   addObs(1, 7, 7, 3, 1, 0.62, "table", true);
   addObs(1, 12, 7, 2, 1, 0.78, "sofa", true);
   addObs(1, 10, 4, 1, 1, 3.0, "pillar", false);
+  if (m === 3) {
+    addObs(1, 4, 11, 2, 1, 0.62, "table", true);
+  } else if (m === 4) {
+    addObs(1, 13, 11, 2, 1, 0.62, "table", true);
+    addObs(1, 6, 5, 1, 1, 3.0, "pillar", false);
+  }
 
   // --- FLOOR 0 (Tầng 1: Sảnh Lễ Tân & Glass EXIT) ---
-  buildDivider(0, 15, [6, 13], 17);
+  buildDivider(0, 15, m === 4 ? [5, 14] : [6, 13], 17);
   // Grand marble pillars + reception desk + vaultable red velvet ropes
   addObs(0, 5, 10, 1, 1, 3.2, "pillar", false);
   addObs(0, 14, 10, 1, 1, 3.2, "pillar", false);
@@ -223,6 +253,9 @@ export function buildLevel3D(map: number): Level3D {
   addObs(0, 3, 6, 3, 1, 0.82, "rope", true);
   addObs(0, 14, 6, 3, 1, 0.82, "rope", true);
   addObs(0, 13, 3, 4, 2, 1.25, "bar", false); // Reception desk
+  if (m === 4) {
+    addObs(0, 8, 5, 3, 1, 0.82, "rope", true);
+  }
 
   // Rebuild obstacles array without any wall overwritten by doors
   const cleanObstacles = obstacles.filter((o) => {
@@ -231,10 +264,10 @@ export function buildLevel3D(map: number): Level3D {
   });
 
   // Stairs & Escalators linking Floor 2 -> Floor 1 and Floor 1 -> Floor 0
-  const stairX2 = m === 1 ? 16 : 3;
-  const escX2 = m === 1 ? 4 : 16;
-  const stairX1 = m === 2 ? 3 : 16;
-  const escX1 = m === 2 ? 16 : 3;
+  const stairX2 = m === 1 || m === 4 ? 16 : 3;
+  const escX2 = m === 1 || m === 4 ? 4 : 16;
+  const stairX1 = m === 2 || m === 3 ? 3 : 16;
+  const escX1 = m === 2 || m === 3 ? 16 : 3;
 
   const stairs: StairLink[] = [
     {
@@ -292,8 +325,19 @@ export function buildLevel3D(map: number): Level3D {
     { id: "spk_2", floor: 2, x: 18, z: 12, kind: "speaker", used: false },
     { id: "brk_1", floor: 1, x: 1, z: 12, kind: "breaker", used: false },
     { id: "spk_1", floor: 1, x: 18, z: 12, kind: "speaker", used: false },
+    { id: "dj_1", floor: 1, x: 13, z: 13, kind: "dj", used: false },
     { id: "brk_0", floor: 0, x: 1, z: 11, kind: "breaker", used: false },
     { id: "spk_0", floor: 0, x: 18, z: 11, kind: "speaker", used: false },
+  ];
+
+  const zones: RoomZone[] = [
+    { id: "z_vip303", floor: 2, name: "VIP 303", kind: "vip_303", x: 7, z: 17, w: 7, d: 6 },
+    { id: "z_vip301", floor: 2, name: "VIP 301 Đang Hát", kind: "vip_singing", x: 1, z: 17, w: 5, d: 6 },
+    { id: "z_pantry", floor: 2, name: "Kho Đá & Xe Đẩy", kind: "pantry", x: 15, z: 17, w: 4, d: 6 },
+    { id: "z_bar", floor: 1, name: "Bar Trung Tâm", kind: "bar", x: 5, z: 11, w: 10, d: 6 },
+    { id: "z_dj", floor: 1, name: "Quầy DJ Vinahouse", kind: "dj_booth", x: 12, z: 12, w: 3, d: 3 },
+    { id: "z_svc", floor: 1, name: "Lối Nhân Viên", kind: "service", x: 16, z: 11, w: 3, d: 7 },
+    { id: "z_lobby", floor: 0, name: "Sảnh Lễ Tân", kind: "lobby", x: 3, z: 1, w: 14, d: 13 },
   ];
 
   return {
@@ -302,6 +346,7 @@ export function buildLevel3D(map: number): Level3D {
     doors,
     stairs,
     devices,
+    zones,
     cells,
     doorCells,
     start: { floor: 2, x: 10, z: 21 },

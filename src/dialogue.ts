@@ -71,6 +71,20 @@ const copy = {
     "Cúp cầu dao xong thấy tương lai sáng hẳn!|Tiết kiệm điện cho quán nha sếp!|Tối thui mới hợp người ví mỏng!",
   speaker:
     "Rú một phát bay cả nóc KTV!|Loa này bass căng mà hơi dễ nổ!|Xin phép mượn dàn loa làm vũ khí!",
+  dj:
+    "DJ ơi lên nhạc cho cả quán quên đòi nợ!|Vinahouse căng đét, bảo vệ cũng lắc lư!|Quẩy đi các em, bill để anh tính sau!",
+  zap:
+    "Bia kết hợp điện: công nghệ xanh của đại gia!|Tê tái cả người lẫn hóa đơn!|Đứng trên vũng bia mà còn đòi thu tiền!",
+  breach:
+    "Xe đẩy mở cửa thay chìa khóa!|Giao hàng hỏa tốc tận mặt quản lý!|Cửa VIP này hơi yếu bản lề nha!",
+  bluff:
+    "Thẻ đen hạng bạch kim… của thư viện quận!|Anh là cổ đông ẩn danh, cho qua cái coi!|Cúi chào xong nhớ quên mặt anh nha!",
+  delivery:
+    "Trái cây bàn VIP tới rồi đây, đừng soi mặt em!|Phục vụ 5 sao, tiền tip trừ vô bill nha!|Bưng dĩa ổi đi ngang bảo vệ như người nhà!",
+  radio2:
+    "Alo Bảo vệ! Thằng mặc áo xịn vừa lao xuống Tầng 2!|Báo động Tầng 2! Khách VIP 303 mang theo 47 nghìn chạy rồi!|Đóng quầy Bar lại! Nó vừa sập cửa vô mặt anh!",
+  radio1:
+    "Alo Kế toán! Chặn cửa kính EXIT ngay, khách đang xuống Sảnh!|Thu ngân ơi in bill dự phòng đi, nó sắp ra tới đường rồi!|Báo động đỏ Tầng 1! Khóa cửa kính lại liền!",
 };
 export type Cue = keyof typeof copy;
 export const dialogueCount = new Set(

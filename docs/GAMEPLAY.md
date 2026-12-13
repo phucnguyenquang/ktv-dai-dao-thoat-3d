@@ -1,10 +1,10 @@
 # 3D Game Rules and Balance
 
-Phúc, Gà and Bon have 47,000đ between them and an 18,680,000đ–48,680,000đ karaoke bill on **Tầng 3 (VIP Suites)**. Escape down through **Tầng 2 (Karaoke & Bar)** to **Tầng 1 (Sảnh Lễ Tân)** and reach the neon glass `EXIT` doors within 90 seconds.
+Phúc, Gà and Bon have 47,000đ between them and a 4,880,000đ–128,880,000đ karaoke bill across **5 Saigon KTV venues** starting on **Tầng 3 (VIP Suites)**. Escape down through **Tầng 2 (Karaoke, Bar & DJ Booth)** to **Tầng 1 (Sảnh Lễ Tân)** and reach the neon glass `EXIT` doors before time expires (`90s` standard, `75s` in Đế Vương Penthouse).
 
-## Current play and planned changes
+## Current play
 
-The default 45° diorama uses screen-relative movement, wall cutaway and a world-space guide arrow. Escape toggles pause in this view. A 90-second starting clock governs the run. Fast routes can still finish before the guard and accountant activate.
+The default 45° diorama uses screen-relative movement, wall cutaway and a world-space guide arrow. Escape toggles pause in this view. Each round opens with a non-blocking 2.8s diegetic VIP 303 Cold Open showing the bill vs. the 47,000đ wallet alongside door-knock foley, dismissing immediately on movement or action. Pursuers activate immediately upon floor progression (or on clock thresholds on slow runs) and radio downstairs as you descend.
 
 ### Desktop first person
 
@@ -16,13 +16,9 @@ Escape or loss of mouse capture pauses the run. Select **Chạy tiếp** to reca
 
 Tap **Góc nhìn thứ nhất** and **Bắt đầu**. The left stick moves the player while a right-side swipe controls look. A third contact can trigger a skill, jump or contextual action. Camera drags cannot trigger a shove or pickup. Cancelled contacts, rotation and lost focus clear the associated input. Touch play uses the pause button without requesting mouse lock.
 
-The help and pause panels expose **Độ nhạy** (25–200%, default 100%) and **Giảm chuyển động** (initially follows the device preference). The saved settings affect both views where applicable. Reduced motion suppresses shake, decorative effects and lobby orbit. Player turns and vault height remain responsive.
+The help and pause panels expose **Độ nhạy** (25–200%, default 100%) and **Giảm chuyển động** (initially follows the device preference). The saved settings affect both views where applicable. Reduced motion suppresses shake, decorative effects, FOV kick, banking tilt and lobby orbit. Player turns and vault height remain responsive.
 
-| Window | Planned change | Current behavior |
-| --- | --- | --- |
-| W13 | Continuous traversal | Instant floor changes |
-
-See the [tracker](TRACKER.md) for current status. These proposals do not change the key bindings below.
+See the [tracker](TRACKER.md) for current verification status.
 
 ## 3-Floor Architecture
 
@@ -64,7 +60,20 @@ See the [tracker](TRACKER.md) for current status. These proposals do not change 
 - **Bảo vệ (Guard)**: Activates immediately upon reaching Tầng 2 (or at 60s remaining on slow runs) with a 3D flashlight cone that triggers a whistle alert (`spot`) if it catches you un-disguised.
 - **Kế toán trưởng (Accountant)**: Activates immediately upon reaching Tầng 1 (or at 30s remaining on slow runs) and drops a 3.2s curling receipt tripwire (`-35%` speed if stepped on). Time pressure escalates pursuer speed (`+6%` below 50s, `+12%` below 25s).
 
-## Scoring & Daily Run
+## Scoring, Ranks, Heat & Daily Run
 
-- Mic `+200`, Fruit `+100` (chain within 8s for `×1 → ×1.5 → ×2`), Beer Cap `+50`, Clock `+5s` (max 2), Escape bonus `1000 + 20 × floor(clock)`.
-- Three club tiers: **Kim Cương** (`18.680.000Đ`), **Thiên Đường** (`28.880.000Đ`), **Hoàng Gia** (`48.680.000Đ`), plus deterministic **★ Bill Hôm Nay** daily seed.
+- Mic `+200`, Fruit `+100` (chain within 8s for `×1 → ×1.5 → ×2`), Beer Cap `+50`, Clock `+5s` (max 2), Escape bonus `1000 + 20 × floor(clock)` multiplied by active **Heat Modifiers** (`×1.00 → ×2.40`).
+- **Five club venues**: **Kim Cương** (`18.680.000Đ`), **Thiên Đường** (`28.880.000Đ`), **Hoàng Gia** (`48.680.000Đ`), **Quán Hẻm** (`4.880.000Đ`), and **Đế Vương Penthouse** (`128.880.000Đ`, 75s high-stakes timer), plus deterministic **★ Bill Hôm Nay** daily seed and shareable `#run=` challenge URLs with personal-best Ghost Runner playback.
+- **Systemic Chaos Combos**:
+  - **Electrified Puddle**: Smash a floor breaker (`Tủ cầu dao điện`) while a beer/fruit puddle is active to electrify it and zap pursuers (`2.8s` stun, `+1.5M Đ`).
+  - **Iced Escalator**: Throw a beer bucket or fruit tray near a stair/escalator entrance (`< 2.4m`) to tumble pursuers for `2.6s`.
+  - **Trolley Breaching Ram**: Launch a service trolley into a closed/slammed door to blast it open (`+1.8M Đ`) and knock out pursuers behind it (`2.6s` stun).
+  - **Blind/Smoke Friendly-Fire**: Inside shisha smoke or blackout, colliding pursuers stagger each other (`1.8s`), and an enraged/lunging Manager can crash through VIP glass tables himself (`+5M Đ` still billed to the player).
+  - **Quầy DJ Vinahouse Drop**: Strike or press `E` at the Tầng 2 DJ turntable (`+4.5M Đ`) to dance-stun pursuers within `5.5m` for `3.2s` and trigger a Vinahouse speed boost.
+  - **VIP 301 Singing Crowd & Waiter Tray Delivery**: Entering VIP 301 wakes cheering guests who stall pursuing staff for `2.0s`; wearing Vy's apron while holding a fruit tray or beer bucket lets you press `E` near VIP 303 / VIP 301 / Bar to deliver it (`+5s` disguise, `+300` pts, `0Đ` damage).
+- **Hero Passives**:
+  - **Phúc**: *Parkour nối đà* (`0.45s` vault cooldown + `1.5s` `+35%` post-vault speed burst).
+  - **Gà**: *Hét bể kính* (golden mic pickups and `Space` scream shatter intact VIP glass tables nearby).
+  - **Bon**: *Thẻ đen pha-ke* (press `E` facing a pursuer once per floor to make them bow for `1.9s` with `0Đ` damage).
+- **Dual Playstyle Ranks & Viral Receipt 2.0**: Clean zero-contact runs earn **S+ BÓNG MA KHÔNG DẤU VẾT** (`+800` bonus), while chained slapstick runs (`×2–×5` Thành Long Chaos Combo) earn **S+ THÀNH LONG SÀI GÒN**. Exported thermal receipt PNGs include itemized `damageLog` lines, a live 3D **CCTV Polaroid Snapshot** captured at peak chaos, rubber-stamped rank/par medals, and a shareable `#run=` challenge code.
+- **Lý Do Chưa Trả (Heat Modifiers)**: Stackable pre-run handicaps (*Say 70%*, *Mất sẵn 1 dép*, *Cúp điện toàn quán*, *Bộ đàm truy nã*) for up to `×2.4` escape score multiplier.

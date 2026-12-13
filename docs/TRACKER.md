@@ -8,10 +8,10 @@ This table is the only live handoff. Read [AGENTS.md](../AGENTS.md#resume-a-deve
 | --- | --- |
 | Window | DONE |
 | State | Complete |
-| Base | 051a62b |
-| Checkpoint | W01–W20 all verified (20/20). All 44 public-safe files staged and pushed to `main` for GitHub Pages deployment at 3,667,446 built bytes (< 25 MB cap). |
-| Files | All W01–W20 source, docs, `resume.mjs` and `public/models/{vip-booth,vip-table,fp-hand,enemy-9}.glb`. |
-| Checks | 52/52 Vitest, 17/17 Chrome WebGL (`browser3d.spec.ts`), 44-file release audit 3,667,446 bytes, 60s desktop benchmark 60.0 FPS. Physical iOS/Android QA remains open under `KTV3D-003`. |
+| Base | 7f924bd |
+| Checkpoint | W01–W20 + Indie Mastery Update (all 7 leaps) verified and pushed to `main` for GitHub Pages deployment: 5 venues, systemic chaos combos, 3 hero passives, 4 Heat modifiers, 12/12 skinned 13-bone cast GLBs, KTV reverb/rain/foley audio, diegetic VIP 303 cold open, live CCTV Polaroid + Viral Receipt 2.0, ghost runner & `#run=` challenge links at 3,202,495 built bytes (< 25 MB cap). |
+| Files | `src/{level3d,materials,sim3d,dialogue,audio,renderer3d,main}.ts`, `src/style.css`, `public/models/{hero-0..2,npc-3..8,enemy-10..11}.glb`, `sim3d.test.ts`, `browser3d.spec.ts`, `README.md`, `CHANGELOG.md`, `docs/{GAMEPLAY,DEVELOPMENT,ASSETS_3D,QA,TRACKER}.md`. |
+| Checks | 59/59 Vitest, 18/18 Chrome WebGL (`browser3d.spec.ts`), 44-file release audit 3,202,495 bytes, visual inspection of desktop (`1280×800`), phone (`390×844`), cold open, result card and receipt PNG v2. Physical iOS/Android QA remains open under `KTV3D-003`. |
 | Blocker | None |
 | Next action | Run physical iOS Safari and Android Chrome playtest under `KTV3D-003` when devices are available. |
 | Read | [QA](QA.md), [Asset requirements](ASSETS_3D.md) and [Changelog](../CHANGELOG.md). |

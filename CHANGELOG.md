@@ -2,7 +2,17 @@
 
 Use [the tracker](docs/TRACKER.md) for proposals and ongoing tasks. Record shipped changes here.
 
-## Unreleased
+## 2026-12-13 · 2.0.0 — Indie Mastery Update (All 7 Pillars)
+
+- **Diegetic VIP 303 Cold Open**: Added a non-blocking 2.8s foreground reveal of the VIP 303 bill vs. the 47.000Đ wallet (`20K + 20K + 5K + 2K`) with thermal printer and door-knock foley + VIP 303 door jiggle that dismisses instantly on movement or action.
+- **Systemic Immersive-Sim Chaos Combos**: Added Electrified Puddles (`breaker` + `puddle`), Iced Escalators (`beer_bucket`/`fruit_tray` near stairs), Service Trolley Door-Breaching Ram (`trolley` + locked door), Blind/Smoke Friendly-Fire Pursuer Collisions & Manager Self-Table-Smash, Interactive Tầng 2 DJ Turntable (`Vinahouse Drop`), VIP 301 cheering party distraction, and Apron Waiter Tray Delivery (`+5s` disguise, `0Đ` damage).
+- **Distinct Hero Passives**: Gave **Phúc** Parkour Momentum (`0.45s` vault recovery + `+35%` post-vault burst), **Gà** Sonic Glass-Shatter on golden mics and screams, and **Bon** Fake Black Card Bluff (`E` once per floor, `0Đ` damage).
+- **Dual Playstyle Mastery, 5 Venues, Heat & Ghost Racing**: Added `S+` through `D` ranks (*Bóng Ma Không Dấu Vết* vs. *Thành Long Sài Gòn*), `×2–×5` Thành Long Chaos Combo multiplier, Par Time medals, 2 new clubs (**Quán Hẻm** `4.88M` & **Đế Vương Penthouse** `128.88M` 75s), 4 stackable **Lý Do Chưa Trả** Heat modifiers (`Say 70%`, `Mất sẵn 1 dép`, `Cúp điện`, `Bộ đàm truy nã`), Pursuer Walkie-Talkie Radio Banter, personal-best translucent Ghost Runner, and `#run=` shareable challenge URLs.
+- **Viral Thermal Receipt PNG 2.0**: Upgraded `exportReceipt()` with serrated thermal edges, live 3D **CCTV Polaroid Snapshot** captured synchronously at peak chaos, angled Grade + Archetype rubber stamp, grouped itemized `damageLog`, slipper credit, challenge code, and barcode.
+- **Audio & 3D Craft**: Added procedural tiled KTV hallway reverb, dynamic Saigon night rain swell approaching Tầng 1 EXIT, 5-venue synth grooves, expressive comic vocal barks, thermal printer / door-knock / radio / zap / DJ drop foley; authored original 13-bone skinned `.glb` rigs with 8 clips in Blender 5.3.1 for all 11 remaining cast members (`12/12` cast skinned); added lived-in VIP table clutter (beer bottles & karaoke tablets), spinning disco balls with sweeping lights, falling rain streaks, doorway corner-sliding, 160ms input buffering, and first-person FOV kick + banking tilt.
+- **Verification**: 59/59 Vitest, 18/18 Chrome WebGL (`browser3d.spec.ts`), 44-file release audit at **3,202,495** built bytes (< 25 MB cap), deployed to GitHub Pages via `main`.
+
+## 2026-12-12 · 1.5.0 — First-Person Master Plan (W01–W20)
 
 ### W18–W20 · Performance, UX Polish & Local Release Candidate · 2026-12-12
 

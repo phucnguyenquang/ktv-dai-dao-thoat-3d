@@ -1,16 +1,16 @@
 # 3D Asset & PBR Pipeline
 
-## W01 public inventory
+## Public character & furniture inventory
 
-The original procedural and GLB milestones predate the [first-person windows](TRACKER.md). The currently bundled models are useful at diorama scale. First-person arms and a detailed manager are future assets.
+All 12 character `.glb` assets (`hero-0..2`, `npc-3..8`, `enemy-9..11`) are original procedural Blender 5.3.1 13-bone **skinned** rigs (`1,500–3,268` tris, `130–193 KB` raw each) carrying all eight named NLA animation clips (`Idle`, `Run`, `Vault`, `Slam`, `Slip`, `Panic`, `Stunned`, `Win`).
 
-| Public models under `public/models/` | Actor IDs |
+| Public models under `public/models/` | Actor IDs / Usage |
 | --- | --- |
-| `hero-0.glb` through `hero-2.glb` | 0–2 |
-| `npc-3.glb` through `npc-8.glb` | 3–8 |
-| `enemy-9.glb` through `enemy-11.glb` | 9–11 |
-
-W01 inspection of all 12 GLB headers found 2,155,944 bytes in total, eight named animation clips per file, zero glTF skins and zero image entries. These are articulated mesh hierarchies. Successful HTTP responses alone do not confirm animation quality.
+| `hero-0.glb` through `hero-2.glb` | 0–2 (Phúc, Gà, Bon · 13-bone skinned) |
+| `npc-3.glb` through `npc-8.glb` | 3–8 (Hân, My, Đào, Nhi, Vy, Linh · 13-bone skinned) |
+| `enemy-9.glb` through `enemy-11.glb` | 9–11 (Manager, Guard, Accountant · 13-bone skinned) |
+| `fp-hand.glb` | First-person forearms/hands · 12-bone skinned (`Idle`, `Reach`, `Grab`) |
+| `vip-booth.glb`, `vip-table.glb` | 1:1 metric VIP 303 furniture |
 
 `src/assets.ts` caches templates through GLTFLoader, clones per actor, normalizes character height to roughly 1.72 m and blends matching animations. Keep the procedural fallback for failed loads. The Draco decoder path currently points to gstatic. Check decoder availability for compressed assets. Matching filenames alone cannot guarantee compatible scale, pivots, materials or animation tracks.
 
@@ -44,4 +44,5 @@ All three sample files in `public/models/` are original procedural designs creat
 
 - **Loader**: `AssetRegistry.loadMetricAsset` and `attachMetricModel` in `src/assets.ts` preserve 1:1 metric scale and authored pivots (no 1.72 m body height normalization), clone via `SkeletonUtils.clone`, and keep procedural fallbacks visible on HTTP 404 or parse failure.
 - **Validation**: Verified in Chrome WebGL (`browser3d.spec.ts`): 1:1 attachment of `vip-booth.glb` and `vip-table.glb` in VIP 303, receipt stand visibility and `table_break` hiding both GLB and receipt, missing-asset 404 fallback, and `SkinnedMesh.applyBoneTransform` fingertip deformation (> 3 cm displacement between `Reach` and `Grab`).
-- **Remaining raw budget**: 3,629,030 / 25,000,000 bytes used (**21,370,970 bytes remaining**, or **18,370,970 bytes** under the 22 MB pre-QA target).
+- **Full 12-Character Skinned Cast (2026-12-13)**: Authored original 13-bone skinned `.glb` rigs in Blender 5.3.1 for all 11 remaining cast members (`hero-0..2`, `npc-3..8`, `enemy-10..11`, ~1,500–1,892 tris and ~130–144 KB raw each) with all 8 NLA animation clips (`Idle`, `Run`, `Vault`, `Slam`, `Slip`, `Panic`, `Stunned`, `Win`) and distinctive silhouettes/props (gold chain, golden mic, spirit-money fan, slipper, ring-light, serving tray, clipboard, receipt roll, security flashlight). Every one of the 12 cast GLBs now carries a 13-bone skin.
+- **Remaining raw budget**: 3,202,495 / 25,000,000 bytes used (**21,797,505 bytes remaining** under the 25 MB cap).

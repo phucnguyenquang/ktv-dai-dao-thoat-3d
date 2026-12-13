@@ -24,7 +24,7 @@ import {
   type AnimState,
   type CharacterRig,
 } from "./assets";
-import { clubBills, type Actor3D, type Prop3D, type Round3D, type Sim3DFX } from "./sim3d";
+import { clubBills, allClubBills, type Actor3D, type GhostSample, type Prop3D, type Round3D, type Sim3DFX } from "./sim3d";
 
 interface WallEntry {
   mesh: THREE.Mesh;
@@ -65,6 +65,23 @@ export class ClubRenderer3D {
   private floor1Fixtures = new THREE.Group();
   private vipBox = new THREE.BoxGeometry();
   private vipFace = new THREE.PlaneGeometry();
+  private bottleGeo = new THREE.CylinderGeometry(0.032, 0.038, 0.24, 8);
+  private bottleNeckGeo = new THREE.CylinderGeometry(0.015, 0.03, 0.08, 8);
+  private discoGeo = new THREE.IcosahedronGeometry(0.28, 1);
+  private rainGeo = new THREE.BoxGeometry(0.018, 0.36, 0.018);
+  private vinylGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.03, 14);
+  private discoBalls: THREE.Mesh[] = [];
+  private discoSpots: THREE.PointLight[] = [];
+  private rainDrops: THREE.Mesh[] = [];
+  private djPlatters: THREE.Mesh[] = [];
+  private ghostGroup: THREE.Group | null = null;
+  private ghostTrace: GhostSample[] = [];
+  private fpDynamicFovOffset = 0;
+  private fpRoll = 0;
+  // Live CCTV snapshot buffer captured synchronously right after WebGL render
+  private pendingSnapshot: { label: string; floor: number; t: number } | null = null;
+  lastSnapshotCanvas: HTMLCanvasElement | null = null;
+  lastSnapshotLabel = "";
   private wallEntries: WallEntry[] = [];
   private furnitureEntries: { group: THREE.Group; floor: number; x: number; z: number }[] = [];
   private doorPivots = new Map<string, THREE.Group>();
@@ -433,7 +450,9 @@ export class ClubRenderer3D {
     pt.position.set(-4, 3.2, -2);
     const pt2 = new THREE.PointLight(0x46e6ff, 8, 18);
     pt2.position.set(4, 3.2, -2);
-    this.worldGroup.add(pt, pt2);
+    const frontKey = new THREE.PointLight(0xffe6c2, 10, 14);
+    frontKey.position.set(0, 3.0, 3.4);
+    this.worldGroup.add(pt, pt2, frontKey);
   }
 
   renderLobby(dt: number) {
@@ -452,6 +471,11 @@ export class ClubRenderer3D {
     const sharedGeos = new Set<THREE.BufferGeometry>([
       this.vipBox,
       this.vipFace,
+      this.bottleGeo,
+      this.bottleNeckGeo,
+      this.discoGeo,
+      this.rainGeo,
+      this.vinylGeo,
       this.particleGeo,
       this.waveGeo,
       this.ceiling.geometry,
@@ -508,14 +532,85 @@ export class ClubRenderer3D {
     this.capMeshes = [];
     this.particles = [];
     this.waves = [];
+    this.discoBalls = [];
+    this.discoSpots = [];
+    this.rainDrops = [];
+    this.djPlatters = [];
+    this.ghostGroup = null;
     this.floorLights.forEach((l) => this.scene.remove(l));
     this.floorLights = [];
     this.mats?.dispose();
     this.mats = null;
   }
 
+  setGhostTrace(trace: GhostSample[]) {
+    this.ghostTrace = trace;
+  }
+
+  resetCCTVSnapshot() {
+    this.pendingSnapshot = null;
+    this.lastSnapshotCanvas = null;
+    this.lastSnapshotLabel = "";
+  }
+
+  requestCCTVSnapshot(label: string, floor: number, t: number) {
+    this.pendingSnapshot = { label, floor, t };
+  }
+
+  private captureCCTVNow(info: { label: string; floor: number; t: number }) {
+    try {
+      const c = document.createElement("canvas");
+      c.width = 320;
+      c.height = 196;
+      const g = c.getContext("2d");
+      if (!g) return;
+      g.drawImage(this.renderer.domElement, 0, 0, c.width, c.height);
+      // Gritty nightclub CCTV tint + scanlines + timestamp stamp
+      g.fillStyle = "rgba(18, 42, 34, 0.28)";
+      g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = "rgba(0, 0, 0, 0.22)";
+      for (let y = 0; y < c.height; y += 3) g.fillRect(0, y, c.width, 1);
+      // Corner brackets
+      g.strokeStyle = "rgba(140, 255, 200, 0.85)";
+      g.lineWidth = 2;
+      for (const [cx, cy, dx, dy] of [
+        [10, 10, 14, 14],
+        [310, 10, -14, 14],
+        [10, 186, 14, -14],
+        [310, 186, -14, -14],
+      ]) {
+        g.beginPath();
+        g.moveTo(cx + dx, cy);
+        g.lineTo(cx, cy);
+        g.lineTo(cx, cy + dy);
+        g.stroke();
+      }
+      g.fillStyle = "#ff425b";
+      g.beginPath();
+      g.arc(24, 24, 5, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#d8ffe8";
+      g.font = "bold 12px monospace";
+      const mins = Math.floor(info.t / 60);
+      const secs = Math.floor(info.t % 60).toString().padStart(2, "0");
+      g.fillText(`REC  CAM-0${3 - info.floor} · TANG ${info.floor + 1} · 01:4${mins}:${secs}`, 36, 28);
+      g.fillStyle = "rgba(10, 18, 16, 0.72)";
+      g.fillRect(10, 164, 300, 22);
+      g.fillStyle = "#ffdf45";
+      g.font = "bold 11px sans-serif";
+      g.fillText(`★ ${info.label}`, 18, 179, 284);
+      this.lastSnapshotCanvas = c;
+      this.lastSnapshotLabel = info.label;
+    } catch {
+      /* Ignore readback errors if headless canvas tainted */
+    }
+  }
+
   mountRound(round: Round3D) {
     this.inRound = true;
+    this.fpDynamicFovOffset = 0;
+    this.fpRoll = 0;
+    this.resetCCTVSnapshot();
     this.resetFPHands();
     this.clearWorld();
     this.mats = createClubMaterials(round.map);
@@ -654,7 +749,28 @@ export class ClubRenderer3D {
         const modelAnchor = new THREE.Group();
         modelAnchor.name = "modelAnchor";
         modelAnchor.position.set(cx, 0, cz);
-        tg.add(fallback, modelAnchor);
+        // Lived-in KTV table clutter inside a child Group (so receipt stays the direct Mesh child)
+        const clutter = new THREE.Group();
+        clutter.name = "ktvClutter";
+        const bottleMat = new THREE.MeshStandardMaterial({
+          color: 0x269948,
+          roughness: 0.16,
+          metalness: 0.1,
+        });
+        for (const [bx, bz] of [[-0.45, -0.14], [-0.34, 0.08]]) {
+          const b = new THREE.Mesh(this.bottleGeo, bottleMat);
+          b.position.set(cx + bx, 0.74, cz + bz);
+          const neck = new THREE.Mesh(this.bottleNeckGeo, bottleMat);
+          neck.position.set(cx + bx, 0.89, cz + bz);
+          clutter.add(b, neck);
+        }
+        // Glowing mini KTV song-queue tablet on table
+        const tablet = new THREE.Mesh(this.vipBox, m.neonPrimary);
+        tablet.scale.set(0.24, 0.025, 0.16);
+        tablet.position.set(cx + 0.12, 0.635, cz + 0.14);
+        tablet.rotation.y = 0.25;
+        clutter.add(tablet);
+        tg.add(fallback, modelAnchor, clutter);
         fg.add(tg);
         this.tableGroups.set(o.id, tg);
         this.furnitureEntries.push({ group: tg, floor: o.floor, x: cx, z: cz });
@@ -701,9 +817,65 @@ export class ClubRenderer3D {
       }
     }
 
-    this.buildVIP(this.floorGroups[2], m, clubBills[round.map], round);
+    this.buildVIP(this.floorGroups[2], m, allClubBills[round.map] ?? clubBills[0], round);
     this.buildFloor2Bar(this.floorGroups[1], m, round);
     this.buildFloor1Lobby(this.floorGroups[0], m);
+
+    // Spinning mirrored KTV disco balls + sweeping lights on Tầng 3 & Tầng 2
+    const discoMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.12,
+      metalness: 0.95,
+      emissive: 0x3b2c68,
+      emissiveIntensity: 0.55,
+      flatShading: true,
+    });
+    for (const [f, dx, dz, col, sc] of [
+      [2, 10, 18.3, 0xff52b8, 0.65],
+      [1, 9.5, 13.5, 0x42e8ff, 0.85],
+    ] as const) {
+      const ball = new THREE.Mesh(this.discoGeo, discoMat);
+      ball.scale.setScalar(sc);
+      ball.position.set(dx, 2.74, dz);
+      this.floorGroups[f].add(ball);
+      this.discoBalls.push(ball);
+      const spot = new THREE.PointLight(col, 4.5, 9, 1.6);
+      spot.position.set(dx, 2.35, dz);
+      this.floorGroups[f].add(spot);
+      this.discoSpots.push(spot);
+    }
+
+    // Animated falling Saigon rain streaks outside Tầng 1 glass EXIT
+    const rainMat = new THREE.MeshBasicMaterial({
+      color: 0xaee8ff,
+      transparent: true,
+      opacity: 0.45,
+    });
+    for (let i = 0; i < 16; i++) {
+      const drop = new THREE.Mesh(this.rainGeo, rainMat);
+      drop.position.set(6.8 + (i % 8) * 0.78, 0.5 + (i * 0.43) % 2.8, -1.1 - (i % 2) * 0.5);
+      drop.rotation.z = 0.16;
+      this.floorGroups[0].add(drop);
+      this.rainDrops.push(drop);
+    }
+
+    // Translucent glowing Ghost Runner (for racing personal bests & shared #run= challenges)
+    this.ghostGroup = new THREE.Group();
+    const ghostMat = new THREE.MeshBasicMaterial({
+      color: 0x63fcff,
+      transparent: true,
+      opacity: 0.36,
+      wireframe: false,
+    });
+    const gBody = new THREE.Mesh(this.vipBox, ghostMat);
+    gBody.scale.set(0.42, 1.35, 0.28);
+    gBody.position.y = 0.85;
+    const gHead = new THREE.Mesh(this.discoGeo, ghostMat);
+    gHead.scale.setScalar(0.68);
+    gHead.position.y = 1.68;
+    this.ghostGroup.add(gBody, gHead);
+    this.ghostGroup.visible = false;
+    this.worldGroup.add(this.ghostGroup);
 
     // Hinged 3D Doors
     for (const d of round.level.doors) {
@@ -728,6 +900,29 @@ export class ClubRenderer3D {
         );
         led.position.y = 1.55;
         g.add(box, led);
+      } else if (dev.kind === "dj") {
+        // Interactive Vinahouse DJ Turntable Booth
+        const deck = new THREE.Mesh(this.vipBox, m.doorWood);
+        deck.scale.set(1.12, 1.05, 0.58);
+        deck.position.y = 0.525;
+        deck.castShadow = true;
+        const eq = new THREE.Mesh(this.vipBox, m.neonPrimary);
+        eq.scale.set(1.06, 0.12, 0.06);
+        eq.position.set(0, 0.78, 0.29);
+        const platterMat = new THREE.MeshStandardMaterial({
+          color: 0x101322,
+          emissive: 0x3cecff,
+          emissiveIntensity: 0.9,
+          roughness: 0.25,
+          metalness: 0.65,
+        });
+        for (const px of [-0.28, 0.28]) {
+          const pl = new THREE.Mesh(this.vinylGeo, platterMat);
+          pl.position.set(px, 1.08, 0);
+          g.add(pl);
+          this.djPlatters.push(pl);
+        }
+        g.add(deck, eq);
       } else {
         const cab = new THREE.Mesh(
           new THREE.BoxGeometry(0.62, 1.25, 0.52),
@@ -1390,6 +1585,21 @@ export class ClubRenderer3D {
             max,
           });
         }
+      } else if ((ev.kind === "zap" || ev.kind === "dj_drop") && !this.reducedMotion) {
+        const col = ev.kind === "zap" ? 0x63fcff : 0xff52d9;
+        const mesh = new THREE.Mesh(
+          this.waveGeo,
+          new THREE.MeshBasicMaterial({
+            color: col,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.95,
+          }),
+        );
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(ev.x, ev.floor * FLOOR_HEIGHT + 0.16, ev.z);
+        this.worldGroup.add(mesh);
+        this.waves.push({ mesh, maxR: ev.kind === "dj_drop" ? 5.5 : 2.6, life: 0.52, max: 0.52 });
       } else if (ev.kind === "wave" && !this.reducedMotion) {
         const mesh = new THREE.Mesh(
           this.waveGeo,
@@ -1506,15 +1716,65 @@ export class ClubRenderer3D {
       }
     }
 
-    // 3. Hinged 3D Doors animation (+ rattle when slammed)
+    // 3. Hinged 3D Doors animation (+ rattle when slammed & cold-open knock jiggle on VIP 303 door)
     for (const d of round.level.doors) {
       const piv = this.doorPivots.get(d.id);
       if (!piv) continue;
-      const rattle =
+      let rattle =
         d.state === "slammed" && d.lockedUntil > t && !this.reducedMotion
           ? Math.sin(t * 42) * 0.04
           : 0;
+      if (d.id === "d_2_10_16" && t < 2.2 && !this.reducedMotion && d.state === "open") {
+        // Subtle knock vibration on VIP 303 doorway during the cold open
+        const knockPulse = Math.max(0, Math.sin(t * 14)) * (1 - t / 2.2);
+        rattle += knockPulse * 0.045;
+      }
       piv.rotation.y = d.angle + rattle;
+    }
+
+    // 3b. Spinning Disco Balls, DJ Platters, Sweeping Caustics & Falling Saigon Rain Streaks
+    if (!this.reducedMotion) {
+      const spinSpd = round.djDropUntil > t ? 4.8 : 1.3;
+      for (let i = 0; i < this.discoBalls.length; i++) {
+        this.discoBalls[i].rotation.y += dt * spinSpd;
+        const sp = this.discoSpots[i];
+        if (sp) {
+          sp.visible = !round.isBlackout;
+          sp.intensity = round.djDropUntil > t ? 9.5 : 4.5;
+          const bx = i === 0 ? 10 : 9.5;
+          const bz = i === 0 ? 19.2 : 13.5;
+          sp.position.set(bx + Math.cos(t * spinSpd * 1.4) * 1.9, 2.3, bz + Math.sin(t * spinSpd * 1.4) * 1.9);
+        }
+      }
+      for (const pl of this.djPlatters) pl.rotation.y += dt * (round.djDropUntil > t ? 9 : 2.8);
+      if (p.floor === 0) {
+        for (let i = 0; i < this.rainDrops.length; i++) {
+          const drop = this.rainDrops[i];
+          drop.position.y -= dt * 6.5;
+          if (drop.position.y < 0.1) drop.position.y = 3.1;
+        }
+      }
+    }
+
+    // 3c. Translucent Ghost Runner interpolation along saved personal-best / challenge trace
+    if (this.ghostGroup) {
+      if (this.ghostTrace.length >= 2) {
+        let idx = 0;
+        while (idx < this.ghostTrace.length - 2 && this.ghostTrace[idx + 1].t < t) idx++;
+        const a = this.ghostTrace[idx];
+        const b = this.ghostTrace[idx + 1];
+        const span = Math.max(0.001, b.t - a.t);
+        const u = THREE.MathUtils.clamp((t - a.t) / span, 0, 1);
+        const sameFloor = a.floor === b.floor;
+        const gx = sameFloor ? a.x + (b.x - a.x) * u : a.x;
+        const gz = sameFloor ? a.z + (b.z - a.z) * u : a.z;
+        const gf = u < 0.5 ? a.floor : b.floor;
+        this.ghostGroup.visible = gf === p.floor && t <= this.ghostTrace[this.ghostTrace.length - 1].t;
+        this.ghostGroup.position.set(gx, gf * FLOOR_HEIGHT, gz);
+        this.ghostGroup.rotation.y = a.yaw;
+      } else {
+        this.ghostGroup.visible = false;
+      }
     }
 
     // 4. Blackout ("Cúp điện" / Electrical Breaker) vs Normal PBR Lighting
@@ -1703,6 +1963,22 @@ export class ClubRenderer3D {
       }
       hm.visible = h.floor <= p.floor;
       hm.position.set(h.x, h.floor * FLOOR_HEIGHT, h.z);
+      if (h.kind === "puddle") {
+        const disc = hm.children[0] as THREE.Mesh | undefined;
+        const mat = disc?.material as THREE.MeshStandardMaterial | undefined;
+        if (mat) {
+          if (h.electrified) {
+            const flash = Math.sin(t * 36) > 0;
+            mat.color.setHex(flash ? 0xfff066 : 0x63fcff);
+            mat.emissive.setHex(flash ? 0xffd028 : 0x24d8ff);
+            mat.emissiveIntensity = 1.65;
+          } else if (h.icedStair) {
+            mat.color.setHex(0xb8f6ff);
+            mat.emissive.setHex(0x4ac8ff);
+            mat.emissiveIntensity = 0.85;
+          }
+        }
+      }
       if (h.kind === "smoke" && !this.reducedMotion) {
         hm.rotation.y = t * 0.6;
       }
@@ -1851,9 +2127,29 @@ export class ClubRenderer3D {
       this.camPos.set(p.x + 8.2, round.worldY + 11.4, p.z + 11.4);
       this.camLook.set(p.x, round.worldY + 0.9, p.z);
       this.camera.position.set(p.x, round.worldY + 1.62, p.z);
-      this.camera.rotation.set(pitch, p.yaw - Math.PI, 0, "YXZ");
+      // Dynamic FOV kick during dash / vault momentum / escalator boost / DJ drop (zero change to camera.position!)
+      const boosted =
+        !this.reducedMotion &&
+        (round.dash > t || round.boost > t || round.vaultBoostUntil > t || round.djDropUntil > t);
+      const targetFovOff = boosted ? 6.5 : 0;
+      if (Math.abs(targetFovOff - this.fpDynamicFovOffset) > 0.05) {
+        this.fpDynamicFovOffset += (targetFovOff - this.fpDynamicFovOffset) * Math.min(1, dt * 9);
+        const baseFov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(0.48 / this.camera.aspect)), 74, 94);
+        this.camera.fov = baseFov + this.fpDynamicFovOffset;
+        this.camera.updateProjectionMatrix();
+      }
+      // Subtle banking roll tilt on strafe + gentle sway during Heat "Say 70%"
+      const strafeDot = -ix * Math.cos(p.yaw) + iz * Math.sin(p.yaw);
+      const drunkSway = round.heat.drunk && !this.reducedMotion ? Math.sin(t * 2.1) * 0.048 : 0;
+      const targetRoll = this.reducedMotion ? 0 : THREE.MathUtils.clamp(-strafeDot * 0.028, -0.04, 0.04) + drunkSway;
+      this.fpRoll += (targetRoll - this.fpRoll) * Math.min(1, dt * 10);
+      this.camera.rotation.set(pitch, p.yaw - Math.PI, this.fpRoll, "YXZ");
       this.updateFPHands(round, dt);
       this.renderer.render(this.scene, this.camera);
+      if (this.pendingSnapshot) {
+        this.captureCCTVNow(this.pendingSnapshot);
+        this.pendingSnapshot = null;
+      }
       return;
     }
     this.fpHandsRoot.visible = false;
@@ -1883,5 +2179,9 @@ export class ClubRenderer3D {
 
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+    if (this.pendingSnapshot) {
+      this.captureCCTVNow(this.pendingSnapshot);
+      this.pendingSnapshot = null;
+    }
   }
 }

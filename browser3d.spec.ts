@@ -782,3 +782,68 @@ test("W18 repeated restarts dispose GPU resources cleanly and stay under triangl
   expect(after.textures).toBeLessThanOrEqual(first.textures + 4);
   expect(errors).toEqual([]);
 });
+
+test("Indie Mastery: cold open, 5 venues, Heat modal, skinned cast, CCTV snapshot & Viral Receipt 2.0", async ({ page }) => {
+  test.setTimeout(60000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(process.env.KTV3D_URL || "http://127.0.0.1:5179/");
+  test.skip(!await page.evaluate(() => !!(window as any).debugKTV3D), "Requires Vite dev hooks");
+
+  // 1. Select new Đế Vương Penthouse venue (data-venue="5") and toggle Heat modifiers
+  await page.click('.venue[data-venue="5"]');
+  await expect(page.locator("#billBanner")).toContainText("128.880.000Đ");
+  await page.click("#heatBtn");
+  await page.locator('input[data-heat="drunk"]').check();
+  await page.click("#close");
+  await expect(page.locator("#heatBtn")).toContainText("×1.35");
+
+  // 2. Start round -> Diegetic Cold Open shows immediately & hides on movement
+  await page.click("#start");
+  await expect(page.locator("#coldOpen")).toBeVisible();
+  await expect(page.locator("#coldOpen")).toContainText("47.000Đ");
+  await page.keyboard.down("KeyW");
+  await expect(page.locator("#coldOpen")).toBeHidden({ timeout: 2500 });
+  await page.keyboard.up("KeyW");
+
+  // 3. Verify newly authored skinned cast models (hero-0, enemy-10, enemy-11) have real 13-bone skeletons
+  await page.waitForFunction(() => (window as any).debugKTV3D.assets.loadedIds.has(0));
+  const skinCheck = await page.evaluate(async () => {
+    const { assets } = (window as any).debugKTV3D;
+    const results: Record<string, number> = {};
+    for (const [id, key] of [[0, "hero-0"], [1, "hero-1"], [2, "hero-2"], [10, "enemy-10"], [11, "enemy-11"]] as const) {
+      const gltf = await assets.loadMetricAsset(key);
+      let bones = 0;
+      gltf?.scene?.traverse((o: any) => {
+        if (o.isSkinnedMesh && o.skeleton) bones = Math.max(bones, o.skeleton.bones.length);
+      });
+      results[`id_${id}`] = bones;
+    }
+    return results;
+  });
+  expect(Object.values(skinCheck).every((b) => b === 13)).toBe(true);
+
+  // 4. Smash VIP table -> triggers CCTV Snapshot capture -> Escape -> Verify Grade Badge, Polaroid preview & Receipt PNG
+  await page.evaluate(() => {
+    const r = (window as any).debugKTV3D.round;
+    for (const e of r.enemies) e.until = 90;
+    Object.assign(r.p, { floor: 2, x: 9.2, z: 19.8, yaw: -Math.PI * 0.75 });
+    r.melee();
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).debugKTV3D.hasCCTVSnapshot)).toBe(true);
+  await page.evaluate(() => {
+    const r = (window as any).debugKTV3D.round;
+    r.p.floor = 0;
+    r.p.x = r.level.exit.x;
+    r.p.z = r.level.exit.z;
+  });
+  await expect(page.locator(".gradeBadge")).toBeVisible({ timeout: 5000 });
+  await expect(page.locator(".cctvPreview")).toBeVisible();
+  await expect(page.locator("#copyLink")).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.click("#share"),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^ktv3d-hoa-don-\d+\.png$/);
+  expect(errors).toEqual([]);
+});

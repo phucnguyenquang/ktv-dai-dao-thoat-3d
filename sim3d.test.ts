@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { Round3D, clubBills, dailyChallenge } from "./src/sim3d";
+import {
+  Round3D,
+  allClubBills,
+  clubBills,
+  dailyChallenge,
+  heatMultiplier,
+  heatToMask,
+  maskToHeat,
+} from "./src/sim3d";
 import { findPath3D, hasLineOfSight3D, dist2D } from "./src/nav3d";
 
 const tick = (r: Round3D, frames: number, ix = 0, iz = 0) => {
@@ -880,5 +888,187 @@ describe("W17 full building matrix (3 heroes × 3 layouts × daily seed)", () =>
     expect(expRes.floors).toEqual([0, 1, 2]);
     expect(expRes.t).toBeGreaterThan(Math.min(...times));
     expect(expRes.t).toBeLessThan(65); // Comfortable margin inside 90s clock
+  });
+});
+
+describe("Indie Mastery Update: Systemic Combos, Hero Passives, 5 Venues, Heat & Ranks", () => {
+  it("electrifies active puddles when breaker is hit and zaps pursuers standing in water", () => {
+    const r = new Round3D(0, 0, 501);
+    r.hazards.push({
+      id: "hz_test",
+      kind: "puddle",
+      floor: 2,
+      x: 5,
+      z: 14,
+      radius: 1.5,
+      until: r.t + 6,
+    });
+    const mgr = r.enemies[0];
+    mgr.floor = 2;
+    mgr.x = 5;
+    mgr.z = 14;
+    mgr.until = 0;
+
+    const brk = r.level.devices.find((d) => d.floor === 2 && d.kind === "breaker")!;
+    expect(r.triggerDevice(brk)).toBe(true);
+    expect(r.hazards[0].electrified).toBe(true);
+    expect(mgr.until).toBeGreaterThan(r.t + 2.2);
+    expect(r.systemicCombos).toBeGreaterThanOrEqual(1);
+    expect(r.damageLog.some((e) => e.label.includes("Giật điện"))).toBe(true);
+  });
+
+  it("creates an iced stair trap when throwing a beer bucket near a stair entry", () => {
+    const r = new Round3D(0, 0, 502);
+    const st = r.level.stairs.find((s) => s.fromFloor === 2)!;
+    const bucket = r.props.find((pr) => pr.floor === 2 && pr.kind === "beer_bucket")!;
+    r.p.floor = 2;
+    r.p.x = st.x;
+    r.p.z = st.z + 2.2;
+    r.p.yaw = Math.PI;
+    bucket.state = "held";
+    r.heldProp = bucket;
+    r.throwProp();
+    // Direct thrown bucket landing right at stair entry
+    bucket.toX = st.x;
+    bucket.toZ = st.z + 0.5;
+    tick(r, 40);
+    const iced = r.hazards.find((h) => h.kind === "puddle" && h.icedStair);
+    expect(iced).toBeDefined();
+    const mgr = r.enemies[0];
+    mgr.floor = 2;
+    mgr.x = iced!.x;
+    mgr.z = iced!.z;
+    mgr.until = 0;
+    tick(r, 2);
+    expect(mgr.until).toBeGreaterThan(r.t + 2.0);
+    expect(r.systemicCombos).toBeGreaterThanOrEqual(1);
+  });
+
+  it("service trolley breaches a slammed door and knocks out pursuers behind it", () => {
+    const r = new Round3D(0, 0, 503);
+    const door = r.level.doors.find((d) => d.floor === 2 && d.x === 10 && d.z === 16)!;
+    door.state = "slammed";
+    door.angle = 0;
+    door.lockedUntil = r.t + 5;
+    const mgr = r.enemies[0];
+    mgr.floor = 2;
+    mgr.x = 10;
+    mgr.z = 15.0;
+    mgr.until = 0;
+    r.trolleys.push({ id: "tr_breach", floor: 2, x: 10, z: 17.5, vx: 0, vz: -8.5, until: r.t + 2 });
+    tick(r, 20);
+    expect(door.state).toBe("open");
+    expect(door.lockedUntil).toBe(0);
+    expect(mgr.until).toBeGreaterThan(r.t + 1.8);
+    expect(r.damageLog.some((d) => d.label.includes("tông bung cửa"))).toBe(true);
+  });
+
+  it("blind pursuers collide in shisha smoke and DJ booth triggers a Vinahouse Drop", () => {
+    const r = new Round3D(0, 0, 504);
+    r.hazards.push({ id: "sm_test", kind: "smoke", floor: 1, x: 10, z: 12, radius: 3.5, until: r.t + 6 });
+    const e0 = r.enemies[0];
+    const e1 = r.enemies[1];
+    e0.active = e1.active = true;
+    e0.floor = e1.floor = 1;
+    e0.x = 10; e0.z = 12; e0.until = 0;
+    e1.x = 10.4; e1.z = 12; e1.until = 0;
+    tick(r, 2);
+    expect(e0.until).toBeGreaterThan(r.t + 1.2);
+    expect(e1.until).toBeGreaterThan(r.t + 1.2);
+
+    const dj = r.level.devices.find((d) => d.kind === "dj")!;
+    expect(dj).toBeDefined();
+    e1.until = 0;
+    e1.x = dj.x - 1;
+    e1.z = dj.z;
+    expect(r.triggerDevice(dj)).toBe(true);
+    expect(r.djDropUntil).toBeGreaterThan(r.t + 3);
+    expect(e1.until).toBeGreaterThan(r.t + 2.5);
+  });
+
+  it("hero passives: Phúc parkour momentum, Gà sonic mic glass-shatter, Bon fake black card bluff", () => {
+    // Phúc faster vault recovery + post-vault speed boost
+    const phuc = new Round3D(0, 0, 510);
+    phuc.enemies = [];
+    phuc.p.floor = 2; phuc.p.x = 4; phuc.p.z = 20; phuc.p.yaw = Math.PI;
+    expect(phuc.vault()).toBe(true);
+    expect(phuc.vaultCd).toBeCloseTo(phuc.t + 0.45, 2);
+    expect(phuc.vaultBoostUntil).toBeGreaterThan(phuc.t + 1.0);
+
+    // Gà picking up golden mic shatters nearby VIP glass table
+    const ga = new Round3D(1, 0, 511);
+    const tbl = ga.level.obstacles.find((o) => o.floor === 2 && o.kind === "table")!;
+    const mic = ga.items.find((it) => it.id === 12 && it.floor === 2)!;
+    ga.p.floor = 2; ga.p.x = tbl.x + 1; ga.p.z = tbl.z + 1.1;
+    mic.x = ga.p.x; mic.z = ga.p.z;
+    tick(ga, 1);
+    expect(tbl.broken).toBe(true);
+    expect(ga.damageLog.some((d) => d.label.includes("Gà hét"))).toBe(true);
+
+    // Bon fake black card bluff stuns pursuer once per floor with zero damage/melee
+    const bon = new Round3D(2, 0, 512);
+    const mgr = bon.enemies[0];
+    bon.p.floor = 2; bon.p.x = 10; bon.p.z = 15;
+    mgr.floor = 2; mgr.x = 10; mgr.z = 13.5; mgr.until = 0;
+    expect(bon.nearBluffTarget).toBe(mgr);
+    bon.interact();
+    expect(bon.bluffs).toBe(1);
+    expect(mgr.until).toBeGreaterThan(bon.t + 1.4);
+    expect(bon.meleeCount).toBe(0);
+    expect(bon.damageBill).toBe(0);
+    expect(bon.nearBluffTarget).toBeNull(); // Once per floor!
+  });
+
+  it("waiter apron tray delivery extends disguise and rewards +300 points with zero damage", () => {
+    const r = new Round3D(0, 0, 513);
+    r.apron = r.t + 3;
+    const tray = r.props.find((pr) => pr.kind === "fruit_tray")!;
+    tray.state = "held";
+    r.heldProp = tray;
+    r.p.floor = 2; r.p.x = 9; r.p.z = 19; // inside VIP 303 zone
+    expect(r.canDeliverTray).toBe(true);
+    r.interact();
+    expect(r.deliveries).toBe(1);
+    expect(r.heldProp).toBeNull();
+    expect(r.apron).toBeGreaterThan(r.t + 6);
+    expect(r.damageBill).toBe(0);
+  });
+
+  it("supports all 5 venues (including Quán Hẻm & Đế Vương Penthouse), Heat modifiers, ranks and ghost trace", () => {
+    expect(allClubBills).toHaveLength(5);
+    const heat = maskToHeat(heatToMask({ drunk: true, oneSlipper: true, blackout: true, radioAlert: true }));
+    expect(heat).toEqual({ drunk: true, oneSlipper: true, blackout: true, radioAlert: true });
+    expect(heatMultiplier(heat)).toBeCloseTo(2.4, 2);
+
+    // Quán Hẻm (map 3) & Đế Vương Penthouse (map 4, 75s clock) both have valid paths from VIP 303 to EXIT
+    for (const m of [3, 4]) {
+      const r = new Round3D(0, m, 520 + m);
+      expect(r.clock).toBe(m === 4 ? 75 : 90);
+      const route = findPath3D(r.level, r.level.start, r.level.exit, 0);
+      expect(route.length).toBeGreaterThan(20);
+      expect(route.at(-1)?.floor).toBe(0);
+    }
+
+    // Heat blackout & oneSlipper take effect immediately
+    const hard = new Round3D(0, 4, 525, { oneSlipper: true, blackout: true });
+    expect(hard.isBlackout).toBe(true);
+    expect(hard.rescued).toBe(true);
+    expect(hard.missingShoe).toBe(true);
+    tick(hard, 60);
+    expect(hard.ghostTrace.length).toBeGreaterThanOrEqual(4);
+
+    // Ghost S+ vs Chaos King S+ ranks
+    hard.end = "win";
+    hard.t = 22;
+    const ghostRank = hard.computeRunRank();
+    expect(ghostRank.grade).toBe("S+");
+    expect(ghostRank.ghostRun).toBe(true);
+
+    hard.damageBill = 25_000_000;
+    hard.meleeCount = 3;
+    hard.systemicCombos = 2;
+    const chaosRank = hard.computeRunRank();
+    expect(chaosRank.grade).toBe("S+");
+    expect(chaosRank.chaosKing).toBe(true);
   });
 });

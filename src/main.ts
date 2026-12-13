@@ -9,12 +9,23 @@ import {
   Round3D,
   names,
   skills,
+  heroPassives,
+  venueNames,
   medals,
   rules,
   events,
   clubBills,
+  allClubBills,
   dailyChallenge,
   propLabels,
+  defaultHeat,
+  heatCount,
+  heatMultiplier,
+  heatToMask,
+  maskToHeat,
+  type GhostSample,
+  type HeatModifiers,
+  type RunRank,
   type Sim3DFX,
 } from "./sim3d";
 import { dist2D } from "./nav3d";
@@ -27,7 +38,7 @@ const btn = (id: string, label: string, cl = "") =>
   `<button id="${id}" class="${cl}">${label}</button>`;
 const click = (id: string, fn: () => void) => ($("#" + id).onclick = fn);
 
-const mapNames = ["Kim Cương", "Thiên Đường", "Hoàng Gia"];
+const mapNames = venueNames;
 const floorNames = ["Tầng 1 · Sảnh", "Tầng 2 · Karaoke", "Tầng 3 · VIP"];
 const formatBill = (n: number) =>
   n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "Đ";
@@ -38,6 +49,13 @@ const renderer = new ClubRenderer3D($("#game"));
 let hero = 0;
 let chosenMap = -1;
 let isDailyRun = false;
+let activeHeat: HeatModifiers = defaultHeat();
+let challengeSeed: number | undefined;
+let challengeBanner = "";
+let coldOpenUntil = 0;
+let radioText = "";
+let radioUntil = 0;
+let lobbySnapshotTaken = false;
 let inGame = false;
 let firstPerson = false;
 let pitch = 0;
@@ -91,6 +109,7 @@ const save = {
   badges: [] as number[],
   loss: 0,
   muted: false,
+  ghosts: {} as Record<string, { time: number; trace: GhostSample[] }>,
 };
 
 try {
@@ -99,9 +118,28 @@ try {
     Object.assign(save, prior);
     for (const k of ["won", "badges", "scores"] as const)
       if (!Array.isArray(save[k])) save[k] = [];
+    if (!save.ghosts || typeof save.ghosts !== "object") save.ghosts = {};
   }
   muted = save.muted === true;
 } catch {}
+
+// Parse shareable challenge link `#run=<map>-<seed>-<hero>-<heatMask>`
+function parseRunHash() {
+  const m = location.hash.match(/^#run=(\d+)-(\d+)-(\d+)-(\d+)$/);
+  if (!m) return;
+  const mapIdx = Number(m[1]);
+  const seedVal = Number(m[2]);
+  const heroIdx = Number(m[3]);
+  const hMask = Number(m[4]);
+  if (mapIdx >= 0 && mapIdx < allClubBills.length && Number.isFinite(seedVal)) {
+    chosenMap = mapIdx >= 3 ? mapIdx + 1 : mapIdx; // UI data-venue: 0..2, 3=daily, 4=map3, 5=map4
+    challengeSeed = seedVal >>> 0;
+    hero = Math.max(0, Math.min(2, heroIdx));
+    activeHeat = maskToHeat(hMask);
+    challengeBanner = `THÁCH ĐẤU #${challengeSeed} · ${mapNames[mapIdx]}${heatCount(activeHeat) ? ` · 🔥 ×${heatMultiplier(activeHeat)}` : ""}`;
+  }
+}
+parseRunHash();
 
 function persist() {
   try {
@@ -197,6 +235,36 @@ function clearOverlays() {
   bubbles.clear();
 }
 
+function openHeatModal() {
+  const mk = (id: keyof HeatModifiers, name: string, desc: string) =>
+    `<label class="heatRow"><span><b>${name}</b><small>${desc}</small></span><input type="checkbox" data-heat="${id}" ${activeHeat[id] ? "checked" : ""}></label>`;
+  dialog(
+    "🔥 Lý Do Chưa Trả (Độ khó)",
+    `<p>Bật thêm thử thách để nhân điểm thưởng (hiện tại: <b id="heatMultModal">×${heatMultiplier(activeHeat)}</b>).</p>
+     <div class="heatList">
+       ${mk("drunk", "Say 70%", "Camera lắc lư nhẹ · Xô đẩy mạnh hơn +35%")}
+       ${mk("oneSlipper", "Mất sẵn 1 dép", "Bị tóm 1 lần là rửa ly ngay (không cứu dép)")}
+       ${mk("blackout", "Cúp điện toàn quán", "Chạy đèn pin điện thoại suốt cả 3 tầng")}
+       ${mk("radioAlert", "Bộ đàm truy nã", "Quản lý · Bảo vệ · Kế toán báo nhau toàn quán (+12% tốc)")}
+     </div>`,
+  );
+  modal.querySelectorAll<HTMLInputElement>("input[data-heat]").forEach((inp) => {
+    inp.onchange = () => {
+      const k = inp.dataset.heat as keyof HeatModifiers;
+      activeHeat[k] = inp.checked;
+      const multEl = modal.querySelector("#heatMultModal");
+      if (multEl) multEl.textContent = `×${heatMultiplier(activeHeat)}`;
+      const btnEl = document.querySelector("#heatBtn");
+      if (btnEl) {
+        const cnt = heatCount(activeHeat);
+        btnEl.textContent = cnt ? `🔥 ×${heatMultiplier(activeHeat)}` : "🔥";
+        btnEl.setAttribute("aria-pressed", String(cnt > 0));
+      }
+      audio.cue("select");
+    };
+  });
+}
+
 function lobby() {
   inGame = false;
   releaseMouse();
@@ -206,23 +274,26 @@ function lobby() {
   serial++;
   clearOverlays();
   audio.setPaused(document.hidden);
-  audio.setScene("lobby", Math.max(0, chosenMap % 3));
   const daily = dailyChallenge();
-  const billFor = (c: number) =>
-    clubBills[c === 3 ? daily.map : c >= 0 ? c : 0];
-  renderer.mountLobby(chosenMap === 3 ? daily.map : Math.max(0, chosenMap));
+  const venueToMap = (c: number) =>
+    c === 3 ? daily.map : c >= 4 ? c - 1 : c >= 0 ? c : 0;
+  const billFor = (c: number) => allClubBills[venueToMap(c)] ?? clubBills[0];
+  audio.setScene("lobby", venueToMap(chosenMap));
+  renderer.mountLobby(venueToMap(chosenMap));
+  const hCnt = heatCount(activeHeat);
 
   menu.innerHTML = `<section id="lobby">
     <nav>
       ${btn("record", "🏆 <span>Bảng vàng</span>")}
       <aside>
+        <button id="heatBtn" title="Lý do chưa trả (Độ khó)" aria-pressed="${hCnt > 0}">${hCnt ? `🔥 ×${heatMultiplier(activeHeat)}` : "🔥"}</button>
         <button id="viewMode" aria-pressed="false">Góc nhìn thứ nhất</button>
         ${btn("help", "?")}${btn("sound", muted ? "🔇" : "🔊")}</aside>
     </nav>
     <header>
-      <i>★ KTV 3D • TÒA NHÀ 3 TẦNG ★</i>
+      <i>${challengeBanner || "★ KTV 3D • TÒA NHÀ 3 TẦNG ★"}</i>
       <h1>Đại Đào Thoát 3D</h1>
-      <strong id="billBanner">HÓA ĐƠN ${formatBill(billFor(chosenMap))}　/　VÍ 47.000Đ</strong>
+      <strong id="billBanner">${chosenMap === 3 ? "BILL HÔM NAY · " : "HÓA ĐƠN "}${formatBill(billFor(chosenMap))}　/　VÍ 47.000Đ</strong>
     </header>
     <div class="trio">
       ${skills
@@ -243,10 +314,12 @@ function lobby() {
           [1, "Thiên Đường"],
           [2, "Hoàng Gia"],
           [3, "★ Bill Hôm Nay"],
+          [4, "Quán Hẻm"],
+          [5, "Đế Vương"],
         ]
           .map(
             ([v, label]) =>
-              `<button class="venue${v === 3 ? " daily" : ""}" data-venue="${v}" aria-pressed="${chosenMap === v}">${label}</button>`,
+              `<button class="venue${v === 3 ? " daily" : v === 5 ? " vip" : ""}" data-venue="${v}" aria-pressed="${chosenMap === v}">${label}</button>`,
           )
           .join("")}
       </div>
@@ -267,7 +340,7 @@ function lobby() {
           "Choáng quản lý 4s, người gần 2s",
           "Dụ cả đội đuổi theo tiền 5s",
         ][i]
-      }</span>`;
+      } · <em>${heroPassives[i]}</em></span>`;
   }
   selectHero(hero);
 
@@ -281,6 +354,8 @@ function lobby() {
   menu.querySelectorAll<HTMLButtonElement>(".venue").forEach((b) => {
     b.onclick = () => {
       chosenMap = Number(b.dataset.venue);
+      challengeSeed = undefined;
+      challengeBanner = "";
       menu.querySelectorAll<HTMLButtonElement>(".venue").forEach((el) => {
         el.setAttribute("aria-pressed", String(Number(el.dataset.venue) === chosenMap));
       });
@@ -288,27 +363,28 @@ function lobby() {
         (chosenMap === 3 ? "BILL HÔM NAY · " : "HÓA ĐƠN ") +
         formatBill(billFor(chosenMap)) +
         "　/　VÍ 47.000Đ";
-      renderer.mountLobby(chosenMap === 3 ? daily.map : Math.max(0, chosenMap));
+      renderer.mountLobby(venueToMap(chosenMap));
       audio.cue("select");
     };
   });
 
   click("record", trophy);
+  click("heatBtn", openHeatModal);
   click("sound", toggleMute);
   click("viewMode", () => {
     firstPerson = !firstPerson;
     $("#viewMode").setAttribute("aria-pressed", String(firstPerson));
     $("#start").textContent = firstPerson ? (touchMode ? "Bắt đầu ▶" : "Bắt đầu với chuột ▶") : "Chạy xuống Tầng 1 ▶";
   });
-  click("start", () => start());
+  click("start", () => start(undefined, challengeSeed));
   click("help", () =>
     dialog(
       "Luật xù bill 3D",
-      `<p>Xuất phát ở <b>Tầng 3 (VIP)</b>, chạy qua cầu thang xuống <b>Tầng 2 (Karaoke)</b> rồi tới cửa kính <b>EXIT</b> ở <b>Tầng 1 (Sảnh)</b> trong 90 giây.</p>
+      `<p>Xuất phát ở <b>Tầng 3 (VIP)</b>, chạy qua cầu thang xuống <b>Tầng 2 (Karaoke & Quầy DJ)</b> rồi tới cửa kính <b>EXIT</b> ở <b>Tầng 1 (Sảnh)</b>. Thoát sạch <b>0Đ thiệt hại</b> thành <b>Bóng Ma S+</b> hoặc đập phá chuỗi combo thành <b>Thành Long S+</b>!</p>
        ${touchMode ? `<p>Giữ cần bên trái để di chuyển. Trong góc nhìn thứ nhất, vuốt bên phải để nhìn quanh. Chạm Nhảy để vượt vật cản, Sập cửa để chặn người đuổi theo. Nút hành động thay đổi theo đồ vật ở gần.</p>` : `<p><b>WASD / Mũi tên / Cần ảo</b>: Di chuyển<br>
-       <b>F / Chuột trái</b>: Quánh lộn đẩy lùi, đập vỡ bàn kính VIP, cầu dao điện, dàn loa & ném đồ đang cầm!<br>
-       <b>Shift / V / Nhảy</b>: Nhảy vượt ghế sofa, bàn kính, dây nhung (Parkour)<br>
-       <b>E</b>: Đóng sập cửa 3D chặn truy đuổi 2,2s, nhặt xô bia / trái cây / shisha / khăn lạnh hoặc nhờ chị em hỗ trợ<br>
+       <b>F / Chuột trái</b>: Quánh lộn, đập bàn kính VIP, cầu dao (giật điện vũng bia!), dàn loa, bàn DJ & ném đồ!<br>
+       <b>Shift / V / Nhảy</b>: Nhảy vượt sofa, bàn kính, dây nhung (Phúc nối đà tăng tốc!)<br>
+       <b>E</b>: Sập cửa 2,2s, đẩy xe phục vụ (tông bung cửa!), nhặt đồ, quẩy DJ, đưa thẻ đen (Bon) hoặc giao khay cải trang<br>
        <b>Space</b>: Tung chiêu đại gia (đạt chuỗi ×2 sẽ sạc lại chiêu 1 lần!)</p>`}${mixer()}`,
     ),
   );
@@ -463,6 +539,12 @@ function spawnOverlayFX(list: Sim3DFX[]) {
       if (ev.color) el.style.background = ev.color;
       layer.appendChild(el);
       bubbles.set(ev.actorId, { el, actorId: ev.actorId, life: 1.7 });
+      audio.playBark(ev.actorId);
+    } else if (ev.kind === "radio") {
+      radioText = `📻 ${ev.speaker}: “${ev.text}”`;
+      radioUntil = round.t + 3.8;
+    } else if (ev.kind === "snapshot") {
+      renderer.requestCCTVSnapshot(ev.label, round.p.floor, round.t);
     }
   }
 }
@@ -528,20 +610,30 @@ function start(map?: number, seed?: number, dailyFlag = false) {
     } else if (chosenMap >= 0 && chosenMap <= 2) {
       map = chosenMap;
       isDailyRun = false;
+    } else if (chosenMap >= 4 && chosenMap <= 5) {
+      map = chosenMap - 1;
+      isDailyRun = false;
     } else {
-      map = Math.floor(Math.random() * 3);
+      map = Math.floor(Math.random() * 5);
       isDailyRun = false;
     }
   } else {
     isDailyRun = dailyFlag;
   }
 
-  round = new Round3D(hero, map, seed);
+  round = new Round3D(hero, map, seed, activeHeat);
   round.independentFacing = firstPerson;
   pitch = 0;
   renderer.setFirstPerson(firstPerson);
+  // Load saved personal-best ghost runner for this venue
+  const ghostRec = save.ghosts[String(round.map)];
+  renderer.setGhostTrace(ghostRec?.trace ?? []);
   incident = "";
   highlight = 0;
+  coldOpenUntil = 2.8;
+  radioText = "";
+  radioUntil = 0;
+  lobbySnapshotTaken = false;
 
   round.sound = (s) => {
     audio.cue(s === "combo" ? "cash" : s === "rescue" ? "slipper" : s);
@@ -556,14 +648,32 @@ function start(map?: number, seed?: number, dailyFlag = false) {
   };
 
   audio.setPaused(false);
-  audio.update({ danger: 0, remaining: 90, remix: false });
+  audio.update({ danger: 0, remaining: round.clock, remix: false, rain: 0, djDrop: false });
   audio.setScene("run", round.map);
+  // Diegetic VIP 303 cold-open foley: receipt printing + Manager knocking on door!
+  audio.cue("receipt_print");
+  setTimeout(() => {
+    if (inGame && !paused && round.t < 2.2) audio.cue("door_knock");
+  }, 550);
   renderer.mountRound(round);
 
+  const openBill = formatBill(allClubBills[round.map] ?? clubBills[0]);
   menu.innerHTML = `<div id="hud" class="${firstPerson ? "eyes" : ""} ${touchMode ? "touch" : ""}">
     <div id="bearing" aria-hidden="true"></div>
     <div id="vignette"></div>
     <div id="fxLayer"></div>
+    <div id="coldOpen" aria-hidden="true">
+      <div class="coReceipt">
+        <b>KTV VIP 303 · HÓA ĐƠN</b>
+        <span>Khăn lạnh ×48 · Trái cây · Giờ hát</span>
+        <strong>${openBill}</strong>
+      </div>
+      <div class="coWallet">
+        <i>VÍ TIỀN</i>
+        <span>20K + 20K + 5K + 2K = <b>47.000Đ</b></span>
+        <em>✊ CỘC CỘC! Quản lý đang tới!</em>
+      </div>
+    </div>
     <div id="top">
       <div id="stats"></div>
       <div id="damageBill"></div>
@@ -571,6 +681,8 @@ function start(map?: number, seed?: number, dailyFlag = false) {
       ${btn("pause", "Ⅱ")}
     </div>
     <div id="chain"></div>
+    <div id="chaosBanner"></div>
+    <div id="radioTicker"></div>
     <div id="toast" role="status" aria-live="polite"></div>
     <div id="call" hidden>Mẹ gọi video… ${btn("reject", "Từ chối")}</div>
     <div id="stick"><i></i></div>
@@ -693,6 +805,24 @@ function updateHud() {
       ` · ${Math.ceil(r.comboUntil - t)}s`
     : "";
 
+  const chaosEl = document.querySelector<HTMLElement>("#chaosBanner");
+  if (chaosEl) {
+    chaosEl.textContent =
+      r.chaosCombo >= 2 && r.chaosUntil > t
+        ? `🔥 THÀNH LONG ×${r.chaosCombo}! · ${Math.ceil(r.chaosUntil - t)}s`
+        : "";
+  }
+
+  const radioEl = document.querySelector<HTMLElement>("#radioTicker");
+  if (radioEl) {
+    radioEl.textContent = radioUntil > t ? radioText : "";
+  }
+
+  const coldEl = document.querySelector<HTMLElement>("#coldOpen");
+  if (coldEl) {
+    coldEl.hidden = t >= coldOpenUntil || r.meleeCount > 0 || r.slams > 0 || r.vaults > 0;
+  }
+
   const toastEl = $("#toast");
   toastEl.textContent =
     r.rescueUntil > t
@@ -720,6 +850,8 @@ function updateHud() {
 
   const useBtn = $("#use");
   const n = r.nearNPC;
+  const bluff = r.nearBluffTarget;
+  const dev = r.nearDevice;
   const tr = r.nearTrolley;
   const d = r.nearDoor;
   const pr = r.nearProp;
@@ -727,10 +859,16 @@ function updateHud() {
   const pickFirst = !!pr && (!canSlam || dist2D(r.p, pr) <= dist2D(r.p, d!));
   if (r.apron > t) {
     useBtn.hidden = false;
-    useBtn.textContent = hint("Cởi tạp dề", "E");
+    useBtn.textContent = hint(r.canDeliverTray ? "Giao khay 5★" : "Cởi tạp dề", "E");
   } else if (n) {
     useBtn.hidden = false;
     useBtn.textContent = hint(`${names[n.id].split(" ")[0]}`, "E");
+  } else if (bluff) {
+    useBtn.hidden = false;
+    useBtn.textContent = hint("Đưa thẻ đen", "E");
+  } else if (dev && dev.kind === "dj") {
+    useBtn.hidden = false;
+    useBtn.textContent = hint("Quẩy DJ", "E");
   } else if (tr) {
     useBtn.hidden = false;
     useBtn.textContent = hint("Đẩy xe phục vụ", "E");
@@ -745,85 +883,227 @@ function updateHud() {
   }
 }
 
+function buildChallengeHash(r: Round3D) {
+  return `#run=${r.map}-${r.seed}-${r.hero}-${heatToMask(r.heat)}`;
+}
+
 async function exportReceipt(
   r: Round3D,
   title: string,
   win: boolean,
   bonus: number,
   unlock: string[],
+  rank: RunRank,
 ) {
+  // Group itemized damageLog for authentic Vietnamese thermal KTV bill
+  const grouped = new Map<string, { count: number; cost: number }>();
+  for (const item of r.damageLog) {
+    const cur = grouped.get(item.label) ?? { count: 0, cost: 0 };
+    cur.count++;
+    cur.cost += item.cost;
+    grouped.set(item.label, cur);
+  }
+  const dmgLines = [...grouped.entries()].slice(0, 6);
+  const hasPhoto = !!renderer.lastSnapshotCanvas;
+  const extraRows = Math.max(1, dmgLines.length) + (r.missingShoe ? 1 : 0) + (unlock.length ? 1 : 0);
   const c = document.createElement("canvas");
   c.width = 720;
-  c.height = 960;
+  c.height = 770 + (hasPhoto ? 232 : 0) + extraRows * 32;
   const g = c.getContext("2d")!;
+
   const bg = g.createLinearGradient(0, 0, 0, c.height);
   bg.addColorStop(0, "#1c0b38");
   bg.addColorStop(1, "#0b051c");
   g.fillStyle = bg;
   g.fillRect(0, 0, c.width, c.height);
 
-  g.fillStyle = "#fff5d6";
-  g.fillRect(56, 48, 608, 864);
+  // Authentic serrated thermal receipt paper silhouette
+  const topY = 44;
+  const botY = c.height - 44;
+  g.fillStyle = "#fff5d8";
+  g.beginPath();
+  g.moveTo(52, topY + 12);
+  for (let x = 52; x < 668; x += 22) {
+    g.lineTo(x + 11, topY);
+    g.lineTo(x + 22, topY + 12);
+  }
+  g.lineTo(668, botY - 12);
+  for (let x = 668; x > 52; x -= 22) {
+    g.lineTo(x - 11, botY);
+    g.lineTo(x - 22, botY - 12);
+  }
+  g.closePath();
+  g.fill();
+
+  // Subtle horizontal paper creases
+  g.fillStyle = "rgba(138, 92, 54, 0.05)";
+  g.fillRect(52, topY + 260, 616, 4);
+  g.fillRect(52, botY - 260, 616, 4);
+
+  let y = topY + 62;
   g.fillStyle = "#2b133d";
   g.textAlign = "center";
-  g.font = "800 32px 'Be Vietnam Pro', sans-serif";
-  g.fillText("★ KTV ĐẠI ĐÀO THOÁT 3D ★", 360, 118);
-  g.font = "800 20px 'Be Vietnam Pro', sans-serif";
+  g.font = "800 30px 'Be Vietnam Pro', sans-serif";
+  g.fillText("★ KTV ĐẠI ĐÀO THOÁT 3D ★", 360, y);
+  y += 34;
+  g.font = "800 18px 'Be Vietnam Pro', sans-serif";
   g.fillStyle = "#8a2758";
   const daily = dailyChallenge();
+  const hCnt = heatCount(r.heat);
   g.fillText(
-    `QUÁN ${mapNames[r.map].toUpperCase()} · ${isDailyRun ? "BILL HÔM NAY " + daily.key : "TÒA NHÀ 3 TẦNG"}`,
+    `QUÁN ${(mapNames[r.map] ?? "KTV").toUpperCase()} · ${isDailyRun ? "BILL HÔM NAY " + daily.key : "TÒA NHÀ 3 TẦNG"}${hCnt ? ` · 🔥×${heatMultiplier(r.heat)}` : ""}`,
     360,
-    154,
+    y,
+    580,
   );
 
+  // Big angled Grade + Archetype Rubber Stamp
+  y += 72;
   g.save();
-  g.translate(360, 240);
-  g.rotate(-0.06);
-  g.strokeStyle = win ? "#0c8f5a" : "#c6244b";
+  g.translate(360, y);
+  g.rotate(-0.045);
+  const stampCol = win ? (rank.grade === "S+" ? "#b35b00" : "#0c8f5a") : "#c6244b";
+  g.strokeStyle = stampCol;
   g.lineWidth = 5;
-  g.strokeRect(-220, -34, 440, 62);
-  g.fillStyle = win ? "#0c8f5a" : "#c6244b";
-  g.font = "800 32px 'Be Vietnam Pro', sans-serif";
-  g.fillText(title.toUpperCase(), 0, 8);
+  g.strokeRect(-260, -40, 520, 74);
+  g.fillStyle = stampCol;
+  g.font = "800 28px 'Be Vietnam Pro', sans-serif";
+  g.fillText(`${rank.grade} · ${rank.archetype}`, 0, -2, 496);
+  g.font = "800 16px 'Be Vietnam Pro', sans-serif";
+  g.fillText(
+    `${title.toUpperCase()}${rank.parMedal ? " · 🏅 " + rank.parMedal.toUpperCase() : ""}`,
+    0,
+    24,
+    496,
+  );
   g.restore();
+  y += 66;
 
-  const totalBill = clubBills[r.map] + r.damageBill;
-  const rows: [string, string][] = [
-    ["Đại gia", names[hero]],
-    ["Hóa đơn gốc", formatBill(clubBills[r.map])],
-    ["Tiền đền bù đập quán", formatBill(r.damageBill)],
-    ["TỔNG BILL XÙ", formatBill(totalBill)],
-    ["Trạng thái", win ? `THOÁT TRONG ${Math.round(r.t)}s` : r.reason],
-    ["Parkour / Sập cửa", `${r.vaults} nhảy · ${r.slams} sập cửa`],
-    ["Quánh lộn / Ném đồ", `${r.meleeCount} đập · ${r.throwCount} ném · ${r.brokenTables} bàn vỡ`],
-    ["Thưởng thoát", `+${bonus} đ`],
+  // Live 3D CCTV Polaroid Snapshot pasted onto receipt!
+  if (renderer.lastSnapshotCanvas) {
+    g.save();
+    g.translate(360, y + 104);
+    g.rotate(0.02);
+    g.fillStyle = "#ffffff";
+    g.shadowColor = "rgba(0,0,0,0.28)";
+    g.shadowBlur = 12;
+    g.fillRect(-170, -104, 340, 214);
+    g.shadowBlur = 0;
+    g.drawImage(renderer.lastSnapshotCanvas, -160, -96, 320, 196);
+    // Tape strip at top
+    g.fillStyle = "rgba(255, 224, 130, 0.72)";
+    g.fillRect(-46, -112, 92, 20);
+    g.restore();
+    y += 232;
+  }
+
+  const baseBill = allClubBills[r.map] ?? clubBills[0];
+  const slipperCredit = r.missingShoe ? 15_000 : 0;
+  const totalBill = baseBill + r.damageBill - slipperCredit;
+
+  // Dashed divider
+  const drawRule = (ry: number) => {
+    g.strokeStyle = "#caa97a";
+    g.setLineDash([7, 6]);
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(86, ry);
+    g.lineTo(634, ry);
+    g.stroke();
+    g.setLineDash([]);
+  };
+  drawRule(y);
+  y += 32;
+
+  const summaryRows: [string, string][] = [
+    ["Đại gia", `${names[hero]} (${r.vaults} nhảy · ${r.slams} sập cửa)`],
+    ["Hóa đơn phòng VIP 303", formatBill(baseBill)],
+    ["Trạng thái", win ? `THOÁT TRONG ${r.t.toFixed(1)}s` : r.reason],
   ];
-  g.font = "800 22px 'Be Vietnam Pro', sans-serif";
-  rows.forEach(([k, v], idx) => {
-    const y = 350 + idx * 46;
+  g.font = "800 19px 'Be Vietnam Pro', sans-serif";
+  for (const [k, v] of summaryRows) {
     g.textAlign = "left";
     g.fillStyle = "#5b3a66";
-    g.fillText(k, 96, y);
+    g.fillText(k, 88, y);
     g.textAlign = "right";
     g.fillStyle = "#1b0b2d";
-    g.fillText(v, 624, y);
-  });
+    g.fillText(v, 632, y);
+    y += 36;
+  }
+
+  // Itemized Damage Log section!
+  drawRule(y - 12);
+  y += 20;
+  g.textAlign = "left";
+  g.fillStyle = "#8a2758";
+  g.font = "800 17px 'Be Vietnam Pro', sans-serif";
+  g.fillText("CHI TIẾT THIỆT HẠI & PHỤ THU", 88, y);
+  y += 28;
+  g.font = "800 17px 'Be Vietnam Pro', sans-serif";
+  if (dmgLines.length === 0) {
+    g.fillStyle = "#0c8f5a";
+    g.fillText(win ? "★ Bóng ma lịch sự (0Đ đập phá!)" : "• Chưa đập đồ nào (ngoan hiền)", 88, y);
+    g.textAlign = "right";
+    g.fillText("0Đ", 632, y);
+    y += 32;
+  } else {
+    for (const [label, entry] of dmgLines) {
+      g.textAlign = "left";
+      g.fillStyle = "#3a1e47";
+      g.fillText(`${entry.count}× ${label}`, 88, y, 390);
+      g.textAlign = "right";
+      g.fillStyle = "#b02045";
+      g.fillText("+" + formatBill(entry.cost), 632, y);
+      y += 32;
+    }
+  }
+  if (r.missingShoe) {
+    g.textAlign = "left";
+    g.fillStyle = "#0c7a56";
+    g.fillText("• Trừ 1 chiếc dép tổ ong để lại làm tin", 88, y, 400);
+    g.textAlign = "right";
+    g.fillText("-15.000Đ", 632, y);
+    y += 32;
+  }
+
+  drawRule(y - 6);
+  y += 32;
+  g.textAlign = "left";
+  g.fillStyle = "#1b0b2d";
+  g.font = "800 24px 'Be Vietnam Pro', sans-serif";
+  g.fillText("TỔNG BILL XÙ", 88, y);
+  g.textAlign = "right";
+  g.fillStyle = "#c6244b";
+  g.fillText(formatBill(totalBill), 632, y);
+  y += 40;
 
   g.textAlign = "left";
   g.fillStyle = "#8a2758";
-  g.font = "800 28px 'Be Vietnam Pro', sans-serif";
-  g.fillText("TỔNG ĐIỂM", 96, 770);
+  g.font = "800 24px 'Be Vietnam Pro', sans-serif";
+  g.fillText("TỔNG ĐIỂM", 88, y);
   g.textAlign = "right";
-  g.fillText(`${r.points} Đ`, 624, 770);
+  g.fillText(`${r.points} Đ (+${bonus})`, 632, y);
+  y += 46;
 
   g.textAlign = "center";
   g.fillStyle = "#5b3a66";
-  g.font = "800 18px 'Be Vietnam Pro', sans-serif";
-  g.fillText(`“${incident || "Cả nhóm còn đúng 47.000đ!"}”`, 360, 830, 540);
+  g.font = "800 17px 'Be Vietnam Pro', sans-serif";
+  g.fillText(`“${incident || "Cả nhóm còn đúng 47.000đ!"}”`, 360, y, 540);
+  y += 30;
   if (unlock.length) {
     g.fillStyle = "#b06500";
-    g.fillText("★ " + unlock.join(" • "), 360, 870, 540);
+    g.fillText("★ " + unlock.join(" • "), 360, y, 540);
+    y += 28;
+  }
+  g.fillStyle = "#7a5b82";
+  g.font = "800 14px monospace";
+  g.fillText(`MÃ THÁCH ĐẤU: ${buildChallengeHash(r)}`, 360, y + 6);
+  // Crisp thermal barcode at bottom
+  const barY = botY - 68;
+  g.fillStyle = "#2b133d";
+  for (let i = 0; i < 62; i++) {
+    const bw = 1 + ((r.seed + i * 7) % 4);
+    g.fillRect(140 + i * 7, barY, bw, 36);
   }
 
   const blob = await new Promise<Blob | null>((res) =>
@@ -844,14 +1124,21 @@ function finish() {
   clearOverlays();
   const r = round;
   const win = r.end === "win";
+  const rank = r.computeRunRank();
   const unlock: string[] = [];
   audio.setScene(win ? "win" : "lose");
+  audio.cue("receipt_print");
 
   if (win) {
     if (!save.won.includes(hero)) save.won.push(hero);
     save.scores.push({ hero, points: r.points, time: Math.round(r.t) });
     save.scores.sort((a, b) => b.points - a.points || a.time - b.time);
     save.scores.length = Math.min(5, save.scores.length);
+    // Save personal-best ghost trace for this venue
+    const prevGhost = save.ghosts[String(r.map)];
+    if (!prevGhost || r.t < prevGhost.time) {
+      save.ghosts[String(r.map)] = { time: Number(r.t.toFixed(2)), trace: r.ghostTrace.slice(0, 360) };
+    }
   } else if (r.reason !== "Hết giờ") {
     save.loss++;
   }
@@ -881,24 +1168,40 @@ function finish() {
     : r.reason === "Hết giờ"
       ? "Gia hạn phòng"
       : "Ở lại rửa ly";
-  const bonus = win ? 1000 + Math.floor(r.clock) * 20 : 0;
+  const bonus = win ? 1000 + Math.floor(r.clock) * 20 + rank.bonus : 0;
+  const baseBill = allClubBills[r.map] ?? clubBills[0];
+  const challengeUrl = `${location.origin}${location.pathname}${buildChallengeHash(r)}`;
 
   menu.innerHTML = `<section class="cover result">
+    <div class="gradeBadge ${win ? "win" : "lose"}">${rank.grade} · ${rank.archetype}${rank.parMedal ? ` · 🏅 ${rank.parMedal}` : ""}</div>
     <h2>${title}</h2>
     <article>
-      <b>${Math.ceil(r.clock)}s còn lại</b> · ${mapNames[r.map]}${isDailyRun ? " · ★ Bill Hôm Nay" : ""} · ${Math.round(r.t)}s<br>
+      <div id="cctvSlot"></div>
+      <b>${Math.ceil(r.clock)}s còn lại</b> · ${mapNames[r.map]}${isDailyRun ? " · ★ Bill Hôm Nay" : ""} · ${r.t.toFixed(1)}s<br>
       ${win ? "Đã thoát khỏi Tầng 1" : r.reason} · <b>${r.points} điểm</b><br>
-      Bill xù: <b>${formatBill(clubBills[r.map] + r.damageBill)}</b>${r.damageBill > 0 ? ` (Đền bù +${formatBill(r.damageBill)})` : ""}<br>
-      Parkour: ${r.vaults} · Sập cửa: ${r.slams} · Đập/Ném: ${r.meleeCount + r.throwCount} · Vỡ bàn: ${r.brokenTables}<hr>
+      Bill xù: <b>${formatBill(baseBill + r.damageBill)}</b>${r.damageBill > 0 ? ` (Đền bù +${formatBill(r.damageBill)})` : ""}<br>
+      Parkour: ${r.vaults} · Sập cửa: ${r.slams} · Đập/Ném: ${r.meleeCount + r.throwCount} · Combo: ×${Math.max(1, r.maxChaosCombo)}<hr>
       <small>${incident || "Cả nhóm còn đúng 47.000đ!"}</small>
     </article>
     ${unlock.length ? `<p class="unlock">★ ${unlock.join(" • ")}</p>` : ""}
     <div class="resultBtns">
       ${btn("again", "Chạy lại ↻", "go")}
       ${btn("share", "Lưu hóa đơn 📸")}
+      ${btn("copyLink", "Thách đấu 🔗")}
     </div>
     ${btn("home", "Về phòng VIP")}
   </section>`;
+
+  if (renderer.lastSnapshotCanvas) {
+    const slot = document.querySelector("#cctvSlot");
+    if (slot) {
+      const img = document.createElement("img");
+      img.className = "cctvPreview";
+      img.alt = "Ảnh CCTV hiện trường";
+      img.src = renderer.lastSnapshotCanvas.toDataURL("image/png");
+      slot.appendChild(img);
+    }
+  }
 
   click("again", () =>
     isDailyRun ? start(r.map, r.seed, true) : start(r.map),
@@ -906,8 +1209,18 @@ function finish() {
   click("share", async () => {
     const b = $("#share");
     b.textContent = "Đang in…";
-    await exportReceipt(r, title, win, bonus, unlock);
+    await exportReceipt(r, title, win, bonus, unlock, rank);
     b.textContent = "Đã lưu hóa đơn ✓";
+  });
+  click("copyLink", async () => {
+    const b = $("#copyLink");
+    try {
+      await navigator.clipboard.writeText(challengeUrl);
+      b.textContent = "Đã chép link ✓";
+    } catch {
+      location.hash = buildChallengeHash(r);
+      b.textContent = "Đã gắn mã URL ✓";
+    }
   });
   click("home", lobby);
 }
@@ -939,11 +1252,19 @@ function tickLoop(now: number) {
     ? round.viewMovement(rawX, -rawY)
     : { x: (rawX + rawY) * cos, z: (rawY - rawX) * cos };
 
+  if (Math.hypot(ix, iz) > 0.1) coldOpenUntil = 0;
+
   if (hitstop > 0) {
     hitstop = Math.max(0, hitstop - dt);
   } else {
     const steps = Math.ceil(dt * 60);
     for (let i = 0; i < steps; i++) round.step(dt / steps, ix, iz);
+  }
+
+  // Fallback CCTV snapshot when entering Tầng 1 grand lobby if no chaos snapshot fired yet
+  if (!lobbySnapshotTaken && !renderer.lastSnapshotCanvas && round.p.floor === 0 && round.p.z < 14) {
+    lobbySnapshotTaken = true;
+    renderer.requestCCTVSnapshot("LAO TỚI CỬA KÍNH EXIT", 0, round.t);
   }
 
   if (round.end) {
@@ -979,12 +1300,20 @@ function tickLoop(now: number) {
   const inBarCenter =
     round.p.floor === 1 && round.p.x >= 5 && round.p.x <= 14 && round.p.z >= 10 && round.p.z <= 17;
   const muffle = inVipRoom ? 0.15 : inBarCenter ? 0.05 : 0.85;
+  const rain =
+    round.p.floor === 0
+      ? Math.max(0.25, Math.min(1, 1 - round.p.z / 16))
+      : round.p.floor === 1
+        ? 0.06
+        : 0;
   audio.update({
     remaining: round.clock,
     remix: round.event === 4,
     danger: dangerLevel,
     percussion: round.event === 8,
     muffle,
+    rain,
+    djDrop: round.djDropUntil > round.t,
   });
 
   // Spatial footsteps & muted-friendly directional approach caption
@@ -1048,6 +1377,12 @@ if (import.meta.env.DEV) {
       },
       get fpHandsLoaded() {
         return renderer.fpHandsLoaded;
+      },
+      get hasCCTVSnapshot() {
+        return !!renderer.lastSnapshotCanvas;
+      },
+      get activeHeat() {
+        return activeHeat;
       },
       get renderInfo() {
         const info = renderer.renderer.info.render;

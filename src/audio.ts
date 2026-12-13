@@ -7,6 +7,10 @@ export type AudioMood = {
   percussion?: boolean;
   /** 0 = open karaoke inside VIP room, 1 = muffled through corridor walls */
   muffle?: number;
+  /** 0..1 Saigon night rain swell approaching Tầng 1 glass EXIT */
+  rain?: number;
+  /** True during Tầng 2 DJ Booth Vinahouse drop */
+  djDrop?: boolean;
 };
 type Voice = { source: AudioScheduledSourceNode; gain: GainNode };
 const clamp = (v: number) =>
@@ -44,6 +48,9 @@ export class KTVAudio {
   private music?: GainNode;
   private musicFilter?: BiquadFilterNode;
   private effects?: GainNode;
+  private reverbSend?: GainNode;
+  private rainGain?: GainNode;
+  private rainSrc?: AudioBufferSourceNode;
   private master?: GainNode;
   private noise?: AudioBuffer;
   private timer?: ReturnType<typeof setInterval>;
@@ -107,6 +114,32 @@ export class KTVAudio {
         this.music.connect(this.musicFilter);
         this.musicFilter.connect(this.master);
         this.effects.connect(this.master);
+
+        // Subtle tiled KTV hallway stereo reverb via procedural impulse response
+        try {
+          const revLen = Math.floor(c.sampleRate * 0.42);
+          const ir = c.createBuffer(2, revLen, c.sampleRate);
+          let rseed = 133742;
+          for (let ch = 0; ch < 2; ch++) {
+            const d = ir.getChannelData(ch);
+            for (let i = 0; i < revLen; i++) {
+              rseed = (Math.imul(rseed, 1664525) + 1013904223) >>> 0;
+              const env = Math.pow(1 - i / revLen, 2.8);
+              d[i] = (rseed / 2147483648 - 1) * env * 0.45;
+            }
+          }
+          const conv = c.createConvolver();
+          conv.buffer = ir;
+          this.reverbSend = c.createGain();
+          this.reverbSend.gain.value = 0.16;
+          this.musicFilter.connect(this.reverbSend);
+          this.effects.connect(this.reverbSend);
+          this.reverbSend.connect(conv);
+          conv.connect(this.master);
+        } catch {
+          /* Convolver unavailable in headless environment */
+        }
+
         this.master.connect(limiter);
         limiter.connect(c.destination);
         this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
@@ -116,6 +149,25 @@ export class KTVAudio {
         for (let i = 0; i < data.length; i++) {
           seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
           data[i] = seed / 2147483648 - 1;
+        }
+        // Continuous Saigon night rain bed (swells on Tầng 1 approaching the glass EXIT)
+        try {
+          const rSrc = c.createBufferSource();
+          rSrc.buffer = this.noise;
+          rSrc.loop = true;
+          const rFilter = c.createBiquadFilter();
+          rFilter.type = "bandpass";
+          rFilter.frequency.value = 1250;
+          rFilter.Q.value = 0.65;
+          this.rainGain = c.createGain();
+          this.rainGain.gain.value = 0.0001;
+          rSrc.connect(rFilter);
+          rFilter.connect(this.rainGain);
+          this.rainGain.connect(this.master);
+          rSrc.start();
+          this.rainSrc = rSrc;
+        } catch {
+          /* Ignore rain bed if audio node unsupported */
         }
         c.onstatechange = () => {
           if (c.state === "running") this.next = c.currentTime + 0.04;
@@ -136,7 +188,7 @@ export class KTVAudio {
   setScene(scene: AudioScene, map = this.map) {
     if (this.scene === scene && this.map === map) return;
     this.scene = scene;
-    this.map = Math.abs(Math.floor(map)) % 3;
+    this.map = Math.abs(Math.floor(map)) % 5;
     this.step = 0;
     this.stopVoices();
     if (this.context) this.next = this.context.currentTime + 0.04;
@@ -144,11 +196,27 @@ export class KTVAudio {
   }
   update(mood: AudioMood) {
     const muffle = clamp(mood.muffle ?? 0);
-    this.mood = { ...mood, danger: clamp(mood.danger), muffle };
+    const rain = clamp(mood.rain ?? 0);
+    this.mood = { ...mood, danger: clamp(mood.danger), muffle, rain };
     if (this.context && this.musicFilter) {
       const hz = 4200 - muffle * 3620; // 4200 Hz open -> 580 Hz muffled through walls
       this.musicFilter.frequency.setTargetAtTime(hz, this.context.currentTime, 0.08);
     }
+    if (this.context && this.rainGain) {
+      const targetRain = this.paused || this.muted ? 0.0001 : Math.max(0.0001, rain * this.effectsVolume * 0.14);
+      this.rainGain.gain.setTargetAtTime(targetRain, this.context.currentTime, 0.14);
+    }
+  }
+
+  /** Expressive short comic vocal bark when a character speech bubble pops */
+  playBark(actorId: number) {
+    if (this.disposed || this.paused || this.muted || !this.context || !this.effects) return;
+    const t = this.context.currentTime + 0.005;
+    const isGirl = (actorId >= 3 && actorId <= 8) || actorId === 11;
+    const base =
+      actorId === 9 ? 175 : actorId === 10 ? 145 : isGirl ? 390 + (actorId % 3) * 35 : 230 + actorId * 24;
+    this.play(base, t, 0.075, 0.09, "triangle", true, base * (isGirl ? 1.28 : 0.86));
+    this.play(base * 1.18, t + 0.06, 0.065, 0.07, "sine", true, base * 0.94);
   }
 
   /** Spatial stereo-panned footstep for an approaching pursuer (pan in [-1, 1], gain in [0, 1]). */
@@ -284,7 +352,18 @@ export class KTVAudio {
     if (!c || c.state !== "running" || this.paused) return;
     // A suspended tab must never produce a backlog of notes on return.
     if (this.next < c.currentTime - 0.1) this.next = c.currentTime + 0.025;
-    const bpm = this.scene === "lose" ? 68 : this.scene === "lobby" ? 96 : 128;
+    const bpm =
+      this.scene === "lose"
+        ? 68
+        : this.scene === "lobby"
+          ? 96
+          : this.mood.djDrop || this.mood.remix
+            ? 138
+            : this.map === 3
+              ? 116
+              : this.map === 4
+                ? 132
+                : 128;
     const duration = 60 / bpm / 4;
     while (this.next < c.currentTime + 0.1) {
       this.pattern(this.step++, this.next, duration);
@@ -325,7 +404,7 @@ export class KTVAudio {
     const lobby = this.scene === "lobby";
     const busy =
       !lobby &&
-      (this.mood.danger > 0.5 || this.mood.remaining < 15 || this.mood.remix);
+      (this.mood.danger > 0.5 || this.mood.remaining < 15 || this.mood.remix || !!this.mood.djDrop);
     const drum = (
       hz: number,
       len: number,
@@ -376,21 +455,21 @@ export class KTVAudio {
           false,
           noteHz(melodic - 12) * 1.006,
         );
-      const shift = [0, 12, 0][this.map];
+      const shift = [0, 12, 0, -5, 7][this.map % 5];
       this.play(
         noteHz(melodic + shift + (bar >= 8 && pos > 7 ? -12 : 0)),
         at,
         unit * 1.7,
         lobby ? 0.065 : 0.085,
-        this.map === 2 ? "triangle" : "sine",
+        this.map === 2 || this.map === 4 ? "triangle" : "sine",
       );
-      if (this.map === 1)
+      if (this.map === 1 || this.map === 4 || this.mood.djDrop)
         this.play(
           noteHz(melodic + shift),
           at + unit * 0.75,
           unit,
-          0.025,
-          "sine",
+          0.028,
+          this.mood.djDrop ? "sawtooth" : "sine",
         );
     }
   }
@@ -443,8 +522,34 @@ export class KTVAudio {
       p(2200, 0, 0.09, 0.11, "noise");
       p(1320, 0.07, 0.22, 0.14, "sine");
     } else if (name === "door_slam") {
-      p(135, 0, 0.16, 0.32, "sine", 38);
+      p(145, 0, 0.18, 0.34, "sine", 34);
       p(620, 0, 0.12, 0.22, "noise");
+      p(2100, 0.03, 0.045, 0.12, "triangle", 1100); // brass latch clack
+    } else if (name === "receipt_print") {
+      for (let i = 0; i < 10; i++) p(2400 + (i % 2) * 350, i * 0.045, 0.028, 0.085, "noise");
+      p(1650, 0.48, 0.06, 0.13, "noise"); // paper tear-off snap
+    } else if (name === "door_knock") {
+      [0, 0.18, 0.36].forEach((d) => {
+        p(160, d, 0.09, 0.28, "sine", 58);
+        p(420, d, 0.05, 0.16, "noise");
+      });
+    } else if (name === "radio") {
+      p(2600, 0, 0.06, 0.13, "noise");
+      p(1180, 0.05, 0.05, 0.12, "square");
+      p(1480, 0.11, 0.06, 0.12, "square");
+    } else if (name === "zap") {
+      for (let i = 0; i < 5; i++) {
+        p(980 + i * 260, i * 0.04, 0.06, 0.18, "sawtooth", 240);
+        p(3400, i * 0.045, 0.035, 0.16, "noise");
+      }
+    } else if (name === "dj_drop") {
+      p(220, 0, 0.28, 0.18, "sawtooth", 880);
+      p(180, 0.28, 0.36, 0.34, "sine", 36);
+      p(2200, 0.28, 0.18, 0.18, "noise");
+    } else if (name === "bluff") {
+      p(1046, 0, 0.08, 0.15, "triangle");
+      p(1318, 0.08, 0.12, 0.16, "triangle");
+      p(390, 0.22, 0.22, 0.11, "sawtooth", 260);
     } else if (name === "vault") {
       p(320, 0, 0.14, 0.14, "triangle", 640);
       p(1800, 0.02, 0.08, 0.08, "noise");
@@ -456,9 +561,9 @@ export class KTVAudio {
       p(190, 0, 0.09, 0.24, "square", 75);
       p(1200, 0, 0.07, 0.22, "noise");
     } else if (name === "glass") {
-      p(2600, 0, 0.14, 0.22, "noise");
-      [0, 0.04, 0.09].forEach((d, i) =>
-        p(1900 + i * 380, d, 0.08, 0.14, "triangle", 1100),
+      p(2800, 0, 0.16, 0.22, "noise");
+      [0, 0.03, 0.07, 0.12, 0.17].forEach((d, i) =>
+        p(2100 + i * 390, d, 0.09, 0.13, "triangle", 1050 + i * 120),
       );
     } else if (name === "smoke") {
       p(950, 0, 0.36, 0.18, "noise");
@@ -469,7 +574,7 @@ export class KTVAudio {
     } else return;
     if (
       this.music &&
-      ["bill", "skill", "win", "lose", "event", "phone"].includes(name)
+      ["bill", "skill", "win", "lose", "event", "phone", "dj_drop", "radio"].includes(name)
     ) {
       const gain = this.music.gain;
       gain.cancelScheduledValues(t);
@@ -481,6 +586,10 @@ export class KTVAudio {
     this.disposed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    try {
+      this.rainSrc?.stop();
+      this.rainSrc?.disconnect();
+    } catch {}
     this.stopVoices();
     if (this.context) {
       this.context.onstatechange = null;

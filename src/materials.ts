@@ -88,13 +88,15 @@ export function buildClubEnvMap(renderer: THREE.WebGLRenderer) {
 }
 
 const clubPalettes = [
-  { neonA: 0x3cecff, neonB: 0xff3ca6, velvet: 0x6e1848, wall: 0x1a2238 }, // Kim Cương
-  { neonA: 0xffa83c, neonB: 0xff3b6e, velvet: 0x7c1c2c, wall: 0x2c1b22 }, // Thiên Đường
-  { neonA: 0xffd24c, neonB: 0xe63598, velvet: 0x4c174e, wall: 0x24162c }, // Hoàng Gia
+  { neonA: 0x3cecff, neonB: 0xff3ca6, velvet: 0x6e1848, wall: 0x1a2238 }, // 0: Kim Cương
+  { neonA: 0xffa83c, neonB: 0xff3b6e, velvet: 0x7c1c2c, wall: 0x2c1b22 }, // 1: Thiên Đường
+  { neonA: 0xffd24c, neonB: 0xe63598, velvet: 0x4c174e, wall: 0x24162c }, // 2: Hoàng Gia
+  { neonA: 0x52ff9b, neonB: 0xffb838, velvet: 0x225a48, wall: 0x192a26 }, // 3: Quán Hẻm
+  { neonA: 0xffe074, neonB: 0xff2e5f, velvet: 0x590f24, wall: 0x16121d }, // 4: Đế Vương Penthouse
 ];
 
 export function createClubMaterials(map: number): ClubMaterials {
-  const pal = clubPalettes[((map % 3) + 3) % 3];
+  const pal = clubPalettes[((map % clubPalettes.length) + clubPalettes.length) % clubPalettes.length];
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
 
