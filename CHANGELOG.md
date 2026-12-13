@@ -2,6 +2,15 @@
 
 Use [the tracker](docs/TRACKER.md) for proposals and ongoing tasks. Record shipped changes here.
 
+## 2026-12-13 · 3.1.0 — KTV interiors and characters
+
+- Rebuilt Phúc, Gà and Bon with sculpted faces, tailored outfits and signature accessories. The selection stage now keeps the lineup above the controls. First-person sleeves and cuffs match the selected hero.
+- Rebuilt the six friendly NPCs and six staff with distinct hairstyles, uniforms and accessories. The waiters and lobby guard now have dedicated models. All 12 retain their animation clips and switch to lighter geometry at distance.
+- Added illuminated VIP wall panels, a Sài Gòn karaoke display, a mirrored disco ball, a stocked bar, tiered lobby chandeliers and new stair and exit details.
+- Rebalanced lighting by floor and venue, grouped repeated meshes and reduced distant furniture detail. The diorama cutaway now includes doors and lintels.
+- Repositioned the opening receipt and phone HUD to keep the centre of the view clear.
+- Preserved the gameplay rules, existing animation clips and shared simulation across both views.
+
 ## 2026-12-13 · 3.0.0 — First-Person KTV Fighter Redesign
 
 - **First-Person View as Default**: Switched default camera mode to First-Person (`firstPerson = true`) on boot and lobby return while preserving optional 45° diorama switching from Lobby and Pause menu. Added dynamic FPS crosshair (color-coded for Enemies, NPCs, Devices, `CHỐT HẠ!`, `PHẢN ĐÒN!` and `🛡 ĐỠ ĐÒN`), hitmarker (`×`), directional damage arc, and circular rotating **Mini-Radar** (`116×116px`) showing walls, enemies, NPCs, ground weapons, healing drops, stairs and EXIT.

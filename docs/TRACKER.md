@@ -8,15 +8,15 @@ This table is the only live handoff. Read [AGENTS.md](../AGENTS.md#resume-a-deve
 | --- | --- |
 | Window | DONE |
 | State | Complete |
-| Base | 61535e2 |
-| Checkpoint | W01–W20 + Indie Mastery (2.0.0) + **First-Person KTV Fighter Redesign (3.0.0)** verified: FPS default, 28×28m S-curve 3-floor map with 2m double doors & 3.8m ceiling, bright 3×3 ceiling lighting + brightness slider, Player/Enemy/NPC HP bars & 60s K.O. revive with loot/heal drops, 2-slot auto-pickup 12-weapon arsenal + FP viewmodels, circular rotating Mini-Radar, and all 8 first-person fighter mechanics (Kick door breach, Heavy Charge + Vault-Slam, Perfect Counter & Disarm, Slapstick Finisher +15 HP, Bottle->Broken Bottle / Mic Stand / Extinguisher, Guard Block, Disco Ball Drop & Wine Rack, Hype Overdrive) at 3,250,866 built bytes (< 25 MB cap). |
-| Files | `src/{level3d,nav3d,materials,assets,sim3d,dialogue,audio,renderer3d,main}.ts`, `src/style.css`, `sim3d.test.ts`, `browser3d.spec.ts`, `README.md`, `CHANGELOG.md`, `docs/{GAMEPLAY,DEVELOPMENT,QA,TRACKER}.md`. |
-| Checks | 42/42 Vitest (`sim3d.test.ts`), 4/4 Chrome WebGL (`browser3d.spec.ts`), 44-file release audit 3,250,866 bytes, visual inspection of desktop (`1280×800`) VIP 303, Bar Arena, Grand Lobby & phone (`390×844`) FPS HUD/lighting. Physical iOS/Android QA remains open under `KTV3D-003`. |
+| Base | bdac6e9 |
+| Checkpoint | KTV3D-009 · 3.1.0 release · Verified interiors, NPCs and playable heroes from KTV3D-006 through KTV3D-008. [Pages deployment history](https://github.com/phucnguyenquang/ktv-dai-dao-thoat-3d/actions/workflows/pages.yml). |
+| Files | KTV3D-006 through KTV3D-008, public GLBs, renderer, UI, tests, documentation and npm release metadata. |
+| Checks | 42/42 Vitest, 7/7 Chrome, production preview and 48-file audit passed. Build size 5,276,009 bytes. All 18 GLBs loaded in the preview. |
 | Blocker | None |
-| Next action | Run physical iOS Safari and Android Chrome playtest under `KTV3D-003` when devices are available. |
+| Next action | Check the Pages run for the release commit before any further publication. Physical phone testing remains open under KTV3D-003. |
 | Read | [QA](QA.md), [Asset requirements](ASSETS_3D.md) and [Changelog](../CHANGELOG.md). |
 
-**Progress** comes from the verified entries below. The plan has 20 windows across five phases plus four contingency windows. The original checkout at the base revision alone lacks the local changes. Check actual files before relying on these results.
+**Progress** comes from the verified entries below. The plan has 20 windows across five phases plus four contingency windows. The base revision is the starting point of the release. Compare it with the release commit when reviewing the changes.
 
 **Prompt for any agent**
 
@@ -28,10 +28,14 @@ This table is the only live handoff. Read [AGENTS.md](../AGENTS.md#resume-a-deve
 | --- | --- | --- | --- |
 | KTV3D-003 | Proposed | Physical mobile WebGL playtest | Record iOS Safari and Android Chrome FPS, thermal behavior and multi-touch Vault + Slam + Brawl ergonomics. |
 
-## Historical diorama milestones
+## Release and feature milestones
 
 | ID | Completed | Evidence |
 | --- | --- | --- |
+| KTV3D-009 | 2026-12-13 · 3.1.0 · Visual release | Public release of KTV3D-006 through KTV3D-008 via [GitHub Pages](https://phucnguyenquang.github.io/ktv-dai-dao-thoat-3d/). Verified the production preview under the project path, selected Gà and loaded all 18 models without HTTP or page errors. See [release checks](QA.md#release-review) and [workflow runs](https://github.com/phucnguyenquang/ktv-dai-dao-thoat-3d/actions/workflows/pages.yml). |
+| KTV3D-008 | 2026-12-13 · Playable heroes · Verified locally | Rebuilt Phúc, Gà and Bon and matched first-person clothing. Inspected Idle, Run and Vault, validated the 13 joints and eight clips for each hero and checked the diorama. Fixed jacket intersections during Vault and a collapsed stage at 568×320. Verified selection framing at four viewport sizes. 42 Vitest and 7 Chrome tests passed. Public build 5,276,009 bytes with a Vite chunk warning. Physical phones pending. No deployment. |
+| KTV3D-007 | 2026-12-13 · NPC cast · Verified locally | Rebuilt 12 skinned NPC models, including new models for 18–20. Checked bind matrices, weights, triangle indices and unchanged animation data, visually reviewed idle and running poses, selected all eight clips on all twelve models in Chrome. [Rendering samples](QA.md#character-rendering-check--ktv3d-007) cover all three floors. 42 Vitest and 6 Chrome tests passed. Public build 4,890,992 bytes. No deployment. |
+| KTV3D-006 | 2026-12-13 · Interior rendering · Verified locally | Instanced fixtures and walls, active-floor lighting, distant furniture detail levels, door cutaway and phone HUD. [Chrome measurements](QA.md#interior-rendering-check--ktv3d-006) and visual checks cover the three floors, blackout, diorama and touch layouts. 42 Vitest and 5 Chrome tests passed. Public build 3,262,184 bytes. No deployment. |
 | KTV3D-005 | 2026-12-13 · 3.0.0 First-Person KTV Fighter Redesign | Set FPS as default view, redesigned 3-floor map to `28×28m` 3-lane arenas (`3.8m` ceiling, `2m` double doors, real-space S-curve stairs), overhauled PBR albedos & `3×3` per-floor lighting + brightness slider, added Player/Enemy/NPC HP & overhead health bars + 60s K.O. revive with loot/heal drops, added 2-slot auto-pickup 12-weapon arsenal with FP viewmodels, circular Mini-Radar, and all 8 fighter mechanics (Kick door breach, Heavy Charge + Vault-Slam, Perfect Counter & Disarm, Finisher +15 HP, Bottle shatter / Mic Stand / Extinguisher, Guard Block, Disco Ball Drop & Wine Rack, Hype Overdrive). Verified 42/42 Vitest, 4/4 Chrome WebGL + desktop/phone visual shots, 44-file audit 3,250,866 bytes. |
 | KTV3D-002 | 2026-12-12 · Phase 2 Rigged `.glb` Characters & AssetRegistry | Bundled 12 rigged animated `.glb` models (`public/models/*.glb`, ~2.1 MB total) with 8 AnimationClips (`Idle`, `Run`, `Vault`, `Slam`, `Slip`, `Panic`, `Stunned`, `Win`), implemented `AssetRegistry` (`GLTFLoader` + `DRACOLoader` + `SkeletonUtils` + `AnimationMixer`) in `src/assets.ts`, verified 14/14 Vitest, 3.03 MB audited build (< 25 MB cap), and Chrome WebGL smoke test with HTTP 200 `.glb` loading. |
 | KTV3D-004 | 2026-12-12 · Slapstick Brawl, Throwables & Destructible KTV Environment | Added melee knockback, 4 throwable KTV props (beer bucket, fruit tray, shisha smoke, towel basket) with soft auto-aim, friendly NPC panic & runaway trolley reactions, destructible VIP glass tables, floor electrical breakers, KTV feedback speakers, and dynamic Damage Bill on HUD & receipt PNG. 14/14 Vitest tests passed, build & audit passed. |

@@ -321,11 +321,19 @@ function lobbyStartLabel() {
     : "Chạy góc nhìn 45° ▶";
 }
 
+function frameHeroes() {
+  const stage = document.getElementById("heroStage");
+  if (stage) renderer.frameLobby(stage.getBoundingClientRect());
+}
+
+// Font loading, line wrapping and venue changes can resize the stage independently of the viewport.
+const stageObserver = new ResizeObserver(frameHeroes);
+
 function lobby() {
   inGame = false;
   releaseMouse();
   firstPerson = true; // Default back to First-Person mode
-  renderer.setFirstPerson(false); // Lobby backdrop uses cinematic orbit camera
+  renderer.setFirstPerson(false);
   paused = false;
   lmbHolding = false;
   serial++;
@@ -352,6 +360,7 @@ function lobby() {
       <h1>Đại Đào Thoát 3D</h1>
       <strong id="billBanner">${chosenMap === 3 ? "BILL HÔM NAY · " : "HÓA ĐƠN "}${formatBill(billFor(chosenMap))}　/　VÍ 47.000Đ</strong>
     </header>
+    <div id="heroStage" aria-hidden="true"></div>
     <div class="trio">
       ${skills
         .map(
@@ -385,6 +394,8 @@ function lobby() {
     </footer>
   </section>`;
 
+  stageObserver.disconnect();
+  stageObserver.observe($("#heroStage"));
   function selectHero(i: number) {
     hero = i;
     skills.forEach((_, j) =>
@@ -529,6 +540,7 @@ window.addEventListener("blur", () => pause(true));
 window.addEventListener("resize", () => {
   resetInput();
   renderer.resize();
+  frameHeroes();
 });
 
 window.addEventListener("keydown", (e) => {
@@ -909,6 +921,7 @@ function drawMiniRadar() {
 }
 
 function start(map?: number, seed?: number, dailyFlag = false) {
+  stageObserver.disconnect();
   audioOn();
   serial++;
   resetInput();
@@ -1651,7 +1664,7 @@ function tickLoop(now: number) {
   if (dt > 0) smoothedFps = smoothedFps * 0.9 + (1 / dt) * 0.1;
 
   if (!inGame) {
-    renderer.renderLobby(dt);
+    renderer.renderLobby(dt, hero);
     return;
   }
   if (paused || (mouseView() && document.pointerLockElement !== game)) return;

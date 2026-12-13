@@ -25,15 +25,29 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 ```sh
-KTV3D_URL=http://127.0.0.1:5173/ npx playwright test browser3d.spec.ts
-git diff --check
+shots=$(mktemp -d)
+KTV3D_SHOT_DIR="$shots" KTV3D_URL=http://127.0.0.1:5173/ npx playwright test browser3d.spec.ts
+git diff --check HEAD
 git diff --stat HEAD
 git ls-files
 ```
 
 Use the explicit IPv4 address to avoid another project on IPv6 localhost. If the port is occupied, change it in both commands. The build runs TypeScript, Vite and the release audit. The audit checks Git’s index for paths and the built files for size and content. Review new paths and stage only intended files for a release check. Do not publish to verify a build.
 
-## W01 reference results
+The full suite runs seven tests against the **public development server**. The capture test needs the output directory. The production bundle omits the debug hooks used by the lighting, character and capture tests. Check the deployed game separately.
+
+## GitHub Pages
+
+1. Check the [production preview](DEVELOPMENT.md#production-preview) under the project path. Review `git diff --cached --stat`, `git diff --cached --check` and the tracked file list. Keep screenshots outside Git.
+2. Once authorized, push the reviewed commit to `main`. [KTV 3D Pages](https://github.com/phucnguyenquang/ktv-dai-dao-thoat-3d/actions/workflows/pages.yml) installs locked dependencies on Node 24, runs the simulation tests and the audited build, and deploys `dist`. The Chrome suite runs locally.
+3. Confirm the workflow succeeded for the pushed SHA. Open the [public game](https://phucnguyenquang.github.io/ktv-dai-dao-thoat-3d/) in a fresh browser. Check that the release scripts and styles load, all three heroes appear, the game starts and the model responses match the released assets. Inspect both desktop and phone layouts.
+4. If publication fails, inspect the job log for that SHA. If the site serves an older build, compare its HTML asset URLs and model checksums before retrying. A rollback uses a reviewed revert through the same workflow.
+
+## Historical camera checks
+
+W01–W04 below describe the original test runs. The current game starts in first person.
+
+### W01 reference results
 
 | Check | Evidence and limits |
 | --- | --- |
@@ -44,7 +58,7 @@ Use the explicit IPv4 address to avoid another project on IPv6 localhost. If the
 
 The smoke test does not prove an uninterrupted escape, vault, slam, successful receipt download or restart. Exercise those separately. A screenshot or the smoothed FPS display cannot establish sustained performance.
 
-## W02 acceptance
+### W02 acceptance
 
 - [x] Add simulation tests for turning at rest, forward movement at several yaw angles, strafing, reversing, diagonal speed and unchanged diorama movement. Keep W01 regressions passing.
 - [x] Extend Chrome coverage for opt-in, mouse look, pointer-lock loss and resume. Verify the first click does not trigger an action. Report any lock behavior that requires a manual browser check.
@@ -54,18 +68,56 @@ The smoke test does not prove an uninterrupted escape, vault, slam, successful r
 
 W02 verification used Chrome with real pointer lock, scripted lock loss, a synthetic blur event and a simulated rejection. Two tests require Vite dev hooks. The camera test positions the player near each feature, then uses normal movement and vault input. The visual review covered 1280×800 desktop and emulated 390×844 and 844×390 touch controls. Physical device performance remains open.
 
-## W03 acceptance
+### W03 acceptance
 
 - [x] Move, look and interact simultaneously in portrait and landscape without a stray shove or pickup. Releasing one finger must leave the others working.
 - [x] Check touch cancellation, focus loss, orientation changes, pause and retry. Confirm no stuck motion or unintended time progression.
 - [x] Check sensitivity and reduced motion, Vietnamese prompts, hidden keyboard hints on touch and no joystick on mouse desktop.
 - [x] Repeat the W02 camera and mouse checks and preserve the default diorama.
 
-## W04 camera route
+### W04 camera route
 
 Chrome tests walk from spawn through the real VIP door in three viewport sizes without changing player position. For visual review, verify the amount on the left, the aisle, the VIP 303 header and CẦU THANG sign. Turn toward the table, vault, then return to the corridor. Inspect the landing and closed door. Benchmark forward and reverse between rows 20.8 and 14.6 with the manager held still, after a 5-second warm-up. Record 60 seconds of animation frame intervals.
 
+## Playable hero checks · KTV3D-008
+
+The Chrome regression projects the head and feet of each skinned hero into the gap above the corresponding button at 1280×800, 390×844, 568×320 and 844×390. Select Bon and start a round to verify the camera offset clears and the plum sleeve, mint cuff and wristwatch are mounted. Inspect Phúc’s chain, Gà’s microphone, Bon’s split coat and the jacket hems in Idle, Run and Vault. In the diorama, check that the selected hero retains the gold ring. Check on physical phones separately.
+
+## Character rendering check · KTV3D-007
+
+Check that all twelve non-player characters load as separate skinned meshes. The Chrome regression moves between the two distances at VIP 303 and checks that the manager switches triangle counts without changing skeleton. Inspect the six friendly characters and six staff in idle and running poses for clothing intersections. Compare the same first-person cameras as the interior check below.
+
+| View | Draw calls with updated NPCs | Triangles with updated NPCs |
+| --- | ---: | ---: |
+| VIP 303 | 272 | 34,750 |
+| Central bar | 233 | 38,126 |
+| Lobby | 128 | 29,180 |
+
+These samples cover the stated positions and actor arrangements. They do not establish worst-case performance in a crowd or sustained phone frame rates.
+
+## Interior rendering check · KTV3D-006
+
+Set `KTV3D_SHOT_DIR` to a temporary directory outside the checkout when running Chrome to include all seven tests and capture both phone orientations. The additional regression checks the active light grid, breaker blackout and restoration of the VIP doorway after switching cameras.
+
+With map 0, seed 123, X = 13.5 and a 1280×800 desktop viewport, sample `debugKTV3D.renderInfo` in first person after the GLBs load. These are single rendered frames. Animation timing and actor visibility can change counts.
+
+| View | Floor index / Z / yaw | Previous draw calls | Updated draw calls | Updated triangles |
+| --- | --- | ---: | ---: | ---: |
+| VIP 303 | 2 / 24.5 / π | 457 | 302 | 37,330 |
+| Central bar | 1 / 8.6 / 0 | 346 | 263 | 35,770 |
+| Lobby | 0 / 16 / π | 412 | 152 | 24,976 |
+
+Check that the stair markers point toward the landing, the exit sign clears the light strip, and the initial receipt clears the crosshair. Physical phone frame pacing and thermal checks remain under KTV3D-003.
+
 ## Release review
+
+### 3.1.0 · 2026-12-13
+
+- Verified all 42 simulation tests and seven Chrome WebGL tests. Checked full-body hero framing down to 568×320, first-person materials, NPC model switching, floor lighting and diorama cutaway.
+- The audited public build contains 5,276,009 bytes against a 25,000,000-byte limit. Vite reports a JavaScript chunk above 500 kB. The release includes 18 public GLBs.
+- Physical iOS Safari and Android Chrome performance, thermal behavior and multi-touch remain open under KTV3D-003.
+
+### 3.0.0 reference results
 
 - [x] **3.0.0 First-Person KTV Fighter Redesign (2026-12-13)**: Verified `npm test` **42/42** Vitest across all 5 venues (`28×28m` S-curve layout, general multi-floor A*, FPS facing, Player `100/115` HP + Second-Wind Slipper, Enemy & NPC K.O. with loot/heal drops & 60s revive, 2-slot auto-pickup 12-weapon arsenal, Kick door breach, Heavy Charge + Vault-Slam, Perfect Counter & Guard Disarm, Slapstick Finisher `+15 HP`, Bottle → Broken Bottle, Guard Block, Overhead Disco Ball Drop & Bar Wine Rack, Hype Overdrive, Fire Extinguisher foam, ranks & Heat). Verified `npm run build` cleanly at **3,250,866** built bytes across 44 tracked files (< 25,000,000 cap).
 - [x] **Chrome WebGL & Visual Lighting Review**: Verified `browser3d.spec.ts` **4/4** in Chrome with zero console/HTTP errors covering FPS default boot, bright lighting across VIP 303 / Tầng 2 Bar Arena / Tầng 1 Grand Lobby, overhead HP bars, circular Mini-Radar, auto-pickup weapon viewmodels, 3-floor S-curve descent, Pause 45° toggle, PNG receipt download, and phone portrait (`390×844`) touch ergonomics (directly inspected rendered screenshots for both desktop `1280×800` and phone `390×844`).

@@ -18,9 +18,10 @@ Open `http://127.0.0.1:5173/`. Audio starts after the first user gesture.
 | `28×28m` 3-floor FPS geometry, 2m double doors, S-curve stairs | `src/level3d.ts` | Pure TypeScript, metric units (`1 cell = 1m`, `FLOOR_HEIGHT = 4.6m`, `ceiling = 3.8m`) |
 | General multi-floor 3D A* & line-of-sight | `src/nav3d.ts` | Admissible stair-aware heuristic supporting arbitrary S-curve links |
 | Simulation loop, HP/KO/60s revive, auto-pickup 2-slot weapons, 8 FPS fighter mechanics, AI & scoring | `src/sim3d.ts` | Pure TypeScript, zero Three.js/DOM, emits `drainFX()` |
-| Luminous luxury KTV PBR materials & bright studio PMREM | `src/materials.ts` | Lifted albedos (35–55%), marble, velvet, brass, glass, `ledWhite` ceiling panels |
-| Character rigs & `.glb` loader | `src/assets.ts` | Procedural fallback + 12 skinned GLB cast templates (reused for extra staff IDs `18..20`) + metric furniture/hand loader |
-| Three.js scene, 3×3 ceiling light grid, FP weapon viewmodels, double doors, KO/telegraph rigs | `src/renderer3d.ts` | First-person default + optional 45° diorama cutaway |
+| Club PBR materials and studio PMREM | `src/materials.ts` | Procedural marble, velvet, inlaid wall panels, veneer, runner, mirror tiles, light and shadow falloff |
+| Character rigs & `.glb` loader | `src/assets.ts` | Procedural fallback + 15 skinned GLB cast templates with separate staff IDs `18..20` and distance detail for all 12 NPCs + metric furniture/hand loader |
+| Static interior models and skyline | `src/interior3d.ts` | Per-floor geometry and material batches, with ceiling and wall fittings restricted to first person |
+| Three.js scene, active-floor 3×3 ceiling light grid, FP weapon viewmodels, double doors, KO/telegraph rigs | `src/renderer3d.ts` | First-person default + optional 45° diorama cutaway |
 | Adaptive Web Audio & Vietnamese dialogue | `src/audio.ts`, `src/dialogue.ts` | Reverb, rain, 5-venue grooves, fighter SFX (`kick`, `parry`, `block`, `ko`, `finisher`, `heal`, `pickup`, `hurt`, `disco_drop`) |
 | FPS-default HUD, Mini-Radar, overhead HP bars, input, save, Receipt PNG 2.0 | `src/main.ts`, `src/style.css` | Saves to `localStorage.ktv3d_v1` (including `brightness` & `showRadar`) |
 
@@ -35,7 +36,7 @@ In dev mode, inspect `window.debugKTV3D`:
 - `window.debugKTV3D.fpHandState` / `fpHandsLoaded` — first-person hand & viewmodel animation state
 - `window.debugKTV3D.hasCCTVSnapshot` / `activeHeat` / `renderInfo` / `fps` / `audio`
 
-## 3.0.0 First-Person Fighter Architecture
+## Rendering and simulation in 3.1.0
 
 - **Real-Space S-Curve Stairs (`src/level3d.ts`, `src/nav3d.ts`)**:
   - Floor 2 (`Tầng 3 VIP`) descends Northward at `z = 5 → landingZ = 2` on Floor 1 (`Tầng 2 Bar`).
@@ -46,11 +47,18 @@ In dev mode, inspect `window.debugKTV3D`:
 - **First-Person Default & Viewmodel Pipeline (`src/main.ts`, `src/renderer3d.ts`)**:
   - `firstPerson` defaults to `true` on boot and on return to lobby; Pause & Lobby allow switching to the 45° diorama at any time on the same simulation.
   - Camera-mounted `fpWeaponMount` inside `fpRightPivot` renders procedural PBR 3D meshes for all 12 weapons scaled by bulk (`0.42` bulky / `0.62` handheld), with distinct animations for idle, heavy charge raise, quick diagonal swing, heavy overhead smash, kick boot thrust (`fpKickBoot`), vault brace and door slam.
-- **Bright Zero-Deadzone KTV Lighting (`src/materials.ts`, `src/renderer3d.ts`)**:
-  - Each floor mounts a `3×3` ceiling `PointLight` grid (`decay = 1.15`, `distance = 19 m`), recessed `ledWhite` ceiling panels, perimeter neon skirting, lifted PBR material albedos (`35–55%`), bright PMREM studio env map, subtle camera-local `playerFill` (`2.2`), wide blackout phone flashlight (`intensity = 34`, `angle = π/2.2`, `distance = 22 m`), and user-configurable `brightness` exposure multiplier (`80–150%`).
+- **Interiors and lighting**
+  - `src/interior3d.ts` groups repeated details by floor and material. Keep decorative geometry separate from navigation and collision data. In the diorama, the renderer fades obstructing wall sections, door panels and lintels together.
+  - During a round, the current floor uses nine ceiling lights with an 11.5 m range and 1.55 decay. The centre lane has warm lighting and the wings use floor and venue colors. A blackout turns off the grid and player fill and enables the phone light.
+  - The [model pipeline](ASSETS_3D.md) explains how distant NPCs share vertex data and animations with their detailed models. Check `debugKTV3D.renderInfo` after model loading and use the [QA sample positions](QA.md#interior-rendering-check--ktv3d-006) when comparing changes.
 - **Combat, HP/KO & HUD (`src/sim3d.ts`, `src/main.ts`)**:
   - All combat state (`hp`, `maxHp`, `koUntil` 60s revive, `weaponSlots[2]`, auto-pickup, `kick()`, `melee(charged)`, `throwProp(pitch)`, `attackWindupUntil` Perfect Counter, `blockingUntil` Guard Block, Finishers, `healDrops`, `disco` / `wine_rack` traps, `hype` Overdrive) lives purely in `src/sim3d.ts`.
+  - The lobby uses a resize observer on `#heroStage` to frame the three full-body heroes above their selection buttons. `mountRound` clears the camera offset and selects a shared first-person outfit for both hands.
   - `src/main.ts` projects live overhead health bars (`#hpLayer`) for visible Enemies & NPCs, draws the circular rotating Mini-Radar (`#radarCanvas`), and renders the Player HP + Hype panel, 2-slot weapon dock, dynamic FPS crosshair, hitmarker (`×`) and directional damage arc.
+
+## Production preview
+
+Run `npm run build`, then `npm run preview -- --host 127.0.0.1`. Open the printed host and port with the path `/ktv-dai-dao-thoat-3d/`. Check a fresh lobby and a round. Character and furniture URLs should resolve under the same project path. The development hooks are absent in the production build.
 
 ## Edition Boundary
 

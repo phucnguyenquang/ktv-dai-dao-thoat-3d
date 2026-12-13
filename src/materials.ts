@@ -5,6 +5,10 @@ export interface ClubMaterials {
   floorKaraoke: THREE.MeshStandardMaterial;
   floorLobby: THREE.MeshStandardMaterial;
   carpetRed: THREE.MeshStandardMaterial;
+  lacquer: THREE.MeshStandardMaterial;
+  mirror: THREE.MeshStandardMaterial;
+  halo: THREE.MeshBasicMaterial;
+  contact: THREE.MeshBasicMaterial;
   wall: THREE.MeshStandardMaterial;
   wallCutaway: THREE.MeshStandardMaterial;
   brass: THREE.MeshStandardMaterial;
@@ -108,56 +112,146 @@ export function createClubMaterials(map: number): ClubMaterials {
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
 
-  // Bright, readable luxury marble floor (clear grout seams & warm gold veins)
-  const marbleTex = makeCanvasTexture(
-    512,
-    (g, s) => {
-      g.fillStyle = "#48526e";
+  // Blend tile edges and fine, branching veins without wrapping lines across a slab.
+  const marbleTex = makeCanvasTexture(512, (g, s) => {
+    g.fillStyle = "#283049";
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 13; i++) {
+      const x = i * 73 % s;
+      const y = i * 127 % s;
+      const haze = g.createRadialGradient(x, y, 0, x, y, 160);
+      haze.addColorStop(0, i % 2 ? "#8798bd38" : "#080c2677");
+      haze.addColorStop(1, "#18253e00");
+      g.fillStyle = haze;
       g.fillRect(0, 0, s, s);
-      g.strokeStyle = "#697799";
-      g.lineWidth = 4;
-      g.strokeRect(2, 2, s / 2 - 4, s / 2 - 4);
-      g.strokeRect(s / 2 + 2, 2, s / 2 - 4, s / 2 - 4);
-      g.strokeRect(2, s / 2 + 2, s / 2 - 4, s / 2 - 4);
-      g.strokeRect(s / 2 + 2, s / 2 + 2, s / 2 - 4, s / 2 - 4);
-      for (let i = 0; i < 18; i++) {
-        g.strokeStyle = i % 3 === 0 ? "rgba(255,228,158,0.28)" : "rgba(218,236,255,0.22)";
-        g.lineWidth = 1.5 + (i % 3);
+      for (let j = 0; j < 3; j++) {
+        g.strokeStyle = j ? "#c0c9ef23" : "#efd6ac55";
+        g.lineWidth = j ? 0.65 : 1.25;
         g.beginPath();
-        let vx = (i * 71) % s,
-          vy = (i * 43) % s;
-        g.moveTo(vx, vy);
-        for (let k = 0; k < 6; k++) {
-          vx += 35 + ((i * 19 + k * 23) % 45);
-          vy += (k % 2 ? 1 : -1) * (15 + ((i * 11) % 28));
-          g.lineTo(vx % s, (vy + s) % s);
+        g.moveTo(x, y);
+        for (let k = 1; k < 32; k++) {
+          g.lineTo(x + 6 * k + Math.sin(k * 2) * 4,
+            y + (j - 4) * k + 8 * Math.sin(k * 0.44 + i) + 2 * Math.cos(3 * k));
         }
         g.stroke();
       }
-    },
-    8,
-  );
-  textures.push(marbleTex);
+    }
+    for (const x of [0, 256]) for (const y of [0, 256]) {
+      g.strokeStyle = "#0f1627";
+      g.lineWidth = 2;
+      g.strokeRect(x, y, 256, 256);
+      g.strokeStyle = "#f2ce8959";
+      g.lineWidth = 1;
+      g.strokeRect(x + 2, y + 2, 252, 252);
+    }
+  }, 10);
 
-  // Warm illuminated VIP lounge floor pattern
-  const vipFloorTex = makeCanvasTexture(
-    256,
-    (g, s) => {
-      g.fillStyle = "#433258";
-      g.fillRect(0, 0, s, s);
-      g.strokeStyle = "rgba(255, 214, 128, 0.38)";
-      g.lineWidth = 3;
+  const vipFloorTex = makeCanvasTexture(256, (g, s) => {
+    g.fillStyle = "#281b39";
+    g.fillRect(0, 0, s, s);
+    for (const x of [0, 128, 256]) for (const y of [0, 128, 256]) {
+      g.strokeStyle = "#ce906580";
+      g.lineWidth = 1.5;
+      for (let i = 1; i <= 4; i++) {
+        g.beginPath();
+        g.arc(x, y, i * 22, 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.fillStyle = "#c88a58";
+      g.fillRect(x - 3, y - 3, 6, 6);
+    }
+  }, 9);
+
+  const runner = makeCanvasTexture(256, (g, s) => {
+    const grad = g.createLinearGradient(0, 0, s, 0);
+    grad.addColorStop(0, "#400e25");
+    grad.addColorStop(0.5, "#951433");
+    grad.addColorStop(1, "#400e25");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 256; i += 2) {
+      g.fillStyle = "#37051232";
+      g.fillRect(0, i, s, 1);
+    }
+    for (const x of [10, 246]) {
+      g.fillStyle = "#f6bc6e";
+      for (const dx of [-6, 6]) g.fillRect(x + dx - 0.7, 0, 1.4, s);
+      for (let i = 0; i < s; i += 16) {
+        g.save();
+        g.translate(x, i + 8);
+        g.rotate(Math.PI / 4);
+        g.fillRect(-2, -2, 4, 4);
+        g.restore();
+      }
+    }
+  });
+  runner.repeat.y = 5;
+  runner.anisotropy = marbleTex.anisotropy = vipFloorTex.anisotropy = 4;
+
+  // Each wall module is a metre wide. Shaded flutes, a dado and inlaid
+  // champagne lines retain their scale around corners and in the cutaway.
+  const panel = makeCanvasTexture(512, (g, s) => {
+    const shade = g.createLinearGradient(0, 0, 0, s);
+    for (const [v, color] of [[0, "#443751"], [0.16, "#c0a9c9"], [0.7, "#796688"],
+      [0.74, "#302739"], [1, "#151225"]] as const) shade.addColorStop(v, color);
+    g.fillStyle = shade;
+    g.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 16) {
+      g.fillStyle = "#10082060";
+      g.fillRect(x, 0, 4, s);
+      g.fillStyle = "#ffffff20";
+      g.fillRect(x + 4, 0, 2, s);
+    }
+    g.fillStyle = "#090618";
+    g.fillRect(0, 0, 10, s);
+    for (const y of [15, 23, 371, 380, 486]) {
+      g.fillStyle = "#f5ca86";
+      g.fillRect(0, y, s, 2);
+    }
+    g.fillRect(10, 25, 4, 345);
+  });
+  const falloff = makeCanvasTexture(128, (g) => {
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, "#fff");
+    grad.addColorStop(0.35, "#ffffff88");
+    grad.addColorStop(1, "#ffffff00");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+  });
+  textures.push(marbleTex, vipFloorTex, panel, runner, falloff);
+
+  const mirrorTiles = makeCanvasTexture(256, (g, s) => {
+    g.fillStyle = "#14122b";
+    g.fillRect(0, 0, s, s);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const light = 42 + ((x * 17 + y * 53 + x * y * 23) % 57);
+      g.fillStyle = `hsl(${192 + (x * y * 7) % 115} 68% ${light}%)`;
+      g.fillRect(16 * x, 16 * y, 15, 15);
+    }
+  });
+  mirrorTiles.repeat.x = 2;
+  const veneer = makeCanvasTexture(512, (g, s) => {
+    g.fillStyle = "#dcc3b7";
+    g.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 3) {
+      g.fillStyle = x % 5 ? "#39122328" : "#f5e2ae20";
+      g.fillRect(x, 0, 1 + x % 3, s);
+    }
+    g.strokeStyle = "#4a2224";
+    g.lineWidth = 6;
+    g.strokeRect(30, 12, 452, 488);
+    g.strokeStyle = "#fff5cf";
+    g.lineWidth = 3;
+    g.strokeRect(41, 16, 430, 480);
+    for (const y of [46, 466]) {
       g.beginPath();
-      g.moveTo(s / 2, 8);
-      g.lineTo(s - 8, s / 2);
-      g.lineTo(s / 2, s - 8);
-      g.lineTo(8, s / 2);
-      g.closePath();
+      g.moveTo(41, y);
+      g.lineTo(256, y + (y < 256 ? 60 : -60));
+      g.lineTo(471, y);
       g.stroke();
-    },
-    10,
-  );
-  textures.push(vipFloorTex);
+    }
+  });
+  textures.push(veneer, mirrorTiles);
 
   const velvetBump = makeBumpTexture(
     128,
@@ -259,14 +353,29 @@ export function createClubMaterials(map: number): ClubMaterials {
     ),
     carpetRed: track(
       new THREE.MeshStandardMaterial({
-        color: 0xb32048,
+        map: runner,
         roughness: 0.82,
         metalness: 0.02,
       }),
     ),
+    mirror: track(new THREE.MeshStandardMaterial({
+      map: mirrorTiles, metalness: 0.76, roughness: 0.18,
+      emissiveMap: mirrorTiles, emissive: 0x504077, emissiveIntensity: 0.7,
+    })),
+    lacquer: track(new THREE.MeshStandardMaterial({
+      color: 0x14101f, metalness: 0.32, roughness: 0.29,
+    })),
+    halo: track(new THREE.MeshBasicMaterial({
+      map: falloff, color: 0xff993b, transparent: true, blending: THREE.AdditiveBlending,
+      opacity: 0.54, depthWrite: false, toneMapped: false,
+    })),
+    contact: track(new THREE.MeshBasicMaterial({
+      map: falloff, color: 0x070311, transparent: true, opacity: 0.88, depthWrite: false,
+    })),
     wall: track(
       new THREE.MeshStandardMaterial({
-        color: pal.wall,
+        color: new THREE.Color(pal.wall).multiplyScalar(1.35),
+        map: panel,
         bumpMap: wallPanelBump,
         bumpScale: 0.035,
         roughness: 0.52,
@@ -285,8 +394,8 @@ export function createClubMaterials(map: number): ClubMaterials {
     ),
     brass: track(
       new THREE.MeshStandardMaterial({
-        color: 0xf2cf77,
-        roughness: 0.22,
+        color: 0xe5ae59,
+        roughness: 0.29,
         metalness: 0.82,
       }),
     ),
@@ -302,19 +411,19 @@ export function createClubMaterials(map: number): ClubMaterials {
     ),
     acousticBurgundy: track(
       new THREE.MeshPhysicalMaterial({
-        color: 0x872442,
+        color: 0x4f102b,
         bumpMap: acousticBump,
         bumpScale: 0.035,
         roughness: 0.78,
         metalness: 0.02,
-        sheen: 0.65,
+        sheen: 0.27,
         sheenRoughness: 0.65,
         sheenColor: new THREE.Color(0xff92b2),
       }),
     ),
     ceilingMatte: track(
       new THREE.MeshStandardMaterial({
-        color: 0x3b3552,
+        color: 0x191428,
         bumpMap: acousticBump,
         bumpScale: 0.015,
         roughness: 0.86,
@@ -344,14 +453,15 @@ export function createClubMaterials(map: number): ClubMaterials {
         color: 0xb5e6ff,
         roughness: 0.08,
         metalness: 0.05,
-        transmission: 0.58,
+        depthWrite: false,
         transparent: true,
-        opacity: 0.84,
+        opacity: 0.22,
       }),
     ),
     doorWood: track(
       new THREE.MeshStandardMaterial({
-        color: 0x7a424d,
+        color: 0x72364b,
+        map: veneer,
         roughness: 0.42,
         metalness: 0.14,
       }),

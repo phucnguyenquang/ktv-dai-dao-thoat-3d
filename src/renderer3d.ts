@@ -1,3 +1,4 @@
+import { buildInterior, drawSkyline } from "./interior3d";
 import * as THREE from "three";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -35,14 +36,57 @@ import {
   type Sim3DFX,
 } from "./sim3d";
 
-interface WallEntry {
-  mesh: THREE.Mesh;
-  floor: number;
-  x: number;
-  z: number;
+// Keep the wall cells as individual cutaway candidates, but submit them in
+// two batches. Only a change of membership needs a new instance buffer.
+class WallBatch {
+  private solid: THREE.InstancedMesh;
+  private faded: THREE.InstancedMesh;
+  private cut = new Set<number>();
+  private transforms: THREE.Matrix4[];
+
+  constructor(parent: THREE.Group, geometry: THREE.BoxGeometry, m: ClubMaterials,
+    private cells: { x: number; z: number }[]) {
+    this.solid = new THREE.InstancedMesh(geometry, m.wall, cells.length);
+    this.faded = new THREE.InstancedMesh(geometry, m.wallCutaway, cells.length);
+    this.solid.name = "opaqueWalls";
+    this.faded.name = "cutawayWalls";
+    this.solid.castShadow = this.solid.receiveShadow = true;
+    this.transforms = cells.map(({x, z}) => new THREE.Matrix4().makeTranslation(x, VIP_ROOM.ceiling / 2, z));
+    parent.add(this.solid, this.faded);
+    this.pack();
+  }
+
+  update(cutaway: boolean, x: number, z: number) {
+    if (!cutaway && !this.cut.size) return;
+    let dirty = false;
+    for (let i = 0; i < this.cells.length; i++) {
+      const c = this.cells[i];
+      const fade = cutaway && c.z >= z - 0.2 && c.z <= z + 5.2 && c.x >= x - 2.6 && c.x <= x + 5.2;
+      if (fade === this.cut.has(i)) continue;
+      if (fade) this.cut.add(i);
+      else this.cut.delete(i);
+      dirty = true;
+    }
+    if (dirty) this.pack();
+  }
+
+  private pack() {
+    this.solid.count = this.faded.count = 0;
+    this.transforms.forEach((matrix, i) => {
+      const mesh = this.cut.has(i) ? this.faded : this.solid;
+      mesh.setMatrixAt(mesh.count++, matrix);
+    });
+    for (const mesh of [this.solid, this.faded]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = mesh.count > 0;
+      mesh.computeBoundingSphere();
+    }
+  }
 }
 
 interface DoorVisual {
+  lintel: THREE.Mesh;
+  panels: THREE.Mesh[];
   left: THREE.Group;
   right?: THREE.Group;
 }
@@ -81,7 +125,7 @@ export class ClubRenderer3D {
   private vipFace = new THREE.PlaneGeometry();
   private bottleGeo = new THREE.CylinderGeometry(0.032, 0.038, 0.24, 8);
   private bottleNeckGeo = new THREE.CylinderGeometry(0.015, 0.03, 0.08, 8);
-  private discoGeo = new THREE.IcosahedronGeometry(0.36, 1);
+  private discoGeo = new THREE.SphereGeometry(0.36, 24, 16);
   private rainGeo = new THREE.BoxGeometry(0.02, 0.42, 0.02);
   private vinylGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.03, 14);
   private discoMeshes = new Map<string, THREE.Mesh>();
@@ -99,8 +143,11 @@ export class ClubRenderer3D {
   lastSnapshotCanvas: HTMLCanvasElement | null = null;
   lastSnapshotLabel = "";
 
-  private wallEntries: WallEntry[] = [];
-  private furnitureEntries: { group: THREE.Group; floor: number; x: number; z: number }[] = [];
+  private wallEntries: WallBatch[] = [];
+  private furnitureEntries: {
+    group: THREE.Group; floor: number; x: number; z: number;
+    fallback: THREE.Group; model: THREE.Group | null;
+  }[] = [];
   private doorVisuals = new Map<string, DoorVisual>();
   private tableGroups = new Map<string, THREE.Group>();
   private deviceGroups = new Map<string, THREE.Group>();
@@ -109,7 +156,7 @@ export class ClubRenderer3D {
   private hazardMeshes = new Map<string, THREE.Group>();
   private trolleyMeshes = new Map<string, THREE.Group>();
   private aimReticle!: THREE.Mesh;
-  private actorRigs = new Map<Actor3D, CharacterRig>();
+  private actorRigs = new Map<Actor3D, CharacterRig & { footShadow: THREE.Mesh }>();
   private actorTelegraphs = new Map<Actor3D, THREE.Mesh>();
   private lobbyRigs: CharacterRig[] = [];
   private itemMeshes = new Map<Actor3D, THREE.Group>();
@@ -142,10 +189,15 @@ export class ClubRenderer3D {
   private isMobile: boolean;
   private reducedMotion: boolean;
   private lobbyAngle = 0;
+  private lobbySpacing = 1.4;
   private inRound = false;
 
   // First-person forearms, weapon viewmodel & kick leg mounted to camera
   private fpHandsRoot = new THREE.Group();
+  // Shared by both hands and their loading fallbacks. Leave the cached GLB untouched.
+  private fpSleeve = new THREE.MeshStandardMaterial({ roughness: 0.72 });
+  private fpSkin = new THREE.MeshStandardMaterial({ roughness: 0.54 });
+  private fpCuff = new THREE.MeshStandardMaterial({ roughness: 0.58 });
   private fpRightPivot = new THREE.Group();
   private fpLeftPivot = new THREE.Group();
   private fpWeaponMount = new THREE.Group();
@@ -244,19 +296,24 @@ export class ClubRenderer3D {
       fb.name = "fallback";
       const sleeve = new THREE.Mesh(
         new THREE.CapsuleGeometry(0.038, 0.18, 6, 10),
-        new THREE.MeshStandardMaterial({ color: 0x2a243d, roughness: 0.65 }),
+        this.fpSleeve,
       );
       sleeve.rotation.x = Math.PI / 2;
       sleeve.position.set(0, 0, 0.14);
       const palm = new THREE.Mesh(
         new THREE.BoxGeometry(0.075, 0.032, 0.11),
-        new THREE.MeshStandardMaterial({ color: 0xe6ae88, roughness: 0.52 }),
+        this.fpSkin,
       );
       palm.position.set(0, 0, -0.05);
       fb.add(sleeve, palm);
       fb.scale.x = side;
       return fb;
     };
+    const tailoring = new Map([
+      ["Dark blazer", this.fpSleeve],
+      ["Skin", this.fpSkin],
+      ["Ivory cuff", this.fpCuff],
+    ]);
     const rightFb = makeFallback(1);
     const leftFb = makeFallback(-1);
     this.fpRightPivot.add(rightFb);
@@ -272,7 +329,8 @@ export class ClubRenderer3D {
         clone.name = "glb:fp-hand";
         clone.scale.set(mirrorX, 1, 1);
         clone.traverse((o) => {
-          if ((o as THREE.Mesh).isMesh) {
+          if (o instanceof THREE.Mesh) {
+            o.material = tailoring.get(o.material.name) ?? o.material;
             o.castShadow = false;
             o.receiveShadow = true;
             o.frustumCulled = false;
@@ -296,9 +354,42 @@ export class ClubRenderer3D {
       };
       attach(this.fpRightPivot, rightFb, 1);
       attach(this.fpLeftPivot, leftFb, -1);
+      this.fpLeftPivot.add(this.makeWatch());
       this.fpCurrentClip = "Idle";
       this.fpHandsLoaded = true;
     });
+  }
+
+  private makeWatch() {
+    // Bake the bezel, indices and hands onto one small dial for the left wrist.
+    const dial = document.createElement("canvas");
+    dial.width = dial.height = 128;
+    const ctx = dial.getContext("2d")!;
+    ctx.fillStyle = "#d89941";
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.translate(64, 64);
+    ctx.fillStyle = "#14303b";
+    ctx.beginPath();
+    ctx.arc(0, 0, 54, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffe4a1";
+    for (let i = 0; i < 12; i++) {
+      ctx.fillRect(-2, -48, 4, i % 3 ? 6 : 12);
+      ctx.rotate(Math.PI / 6);
+    }
+    ctx.rotate(1);
+    ctx.fillRect(-2, -38, 4, 42);
+    ctx.rotate(-2.2);
+    ctx.fillRect(-3, -28, 6, 32);
+    const map = new THREE.CanvasTexture(dial);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const watch = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.019, 0.009, 24),
+      new THREE.MeshStandardMaterial({ map, metalness: 0.32, roughness: 0.35 }),
+    );
+    watch.name = "wristwatch";
+    watch.position.set(0, 0.032, 0.015);
+    return watch;
   }
 
   private resetFPHands() {
@@ -546,7 +637,7 @@ export class ClubRenderer3D {
     this.scene.add(this.dirLight);
 
     // Subtle local camera fill light so close walls, weapons & faces read cleanly without washout
-    this.playerFill = new THREE.PointLight(0xfff4e0, 2.2, 9.5, 1.15);
+    this.playerFill = new THREE.PointLight(0xffe5d0, 0.48, 5, 1.05);
     this.scene.add(this.playerFill);
 
     // Guard 3D SpotLight flashlight
@@ -576,16 +667,20 @@ export class ClubRenderer3D {
     this.inRound = false;
     this.fpHandsRoot.visible = false;
     this.clearWorld();
+    this.scene.environmentIntensity = 0.65;
+    this.ambientLight.intensity = 0.85;
+    this.dirLight.intensity = 1;
+    this.playerFill.visible = this.guardSpot.visible = this.phoneSpot.visible = false;
     this.mats = createClubMaterials(map);
     const m = this.mats;
 
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(16, 0.2, 16), m.floorVip);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(48, 0.2, 16), m.floorVip);
     floor.position.set(0, -0.1, 0);
     floor.receiveShadow = true;
     this.worldGroup.add(floor);
 
-    const wallBack = new THREE.Mesh(new THREE.BoxGeometry(16, 4.4, 0.4), m.wall);
-    wallBack.position.set(0, 2.2, -6.8);
+    const wallBack = new THREE.Mesh(new THREE.BoxGeometry(96, 22, 0.4), m.wall);
+    wallBack.position.set(0, 11, -6.8);
     this.worldGroup.add(wallBack);
 
     const neon = new THREE.Mesh(new THREE.BoxGeometry(12, 0.14, 0.14), m.neonPrimary);
@@ -596,42 +691,62 @@ export class ClubRenderer3D {
     neon2.position.set(0, 0.35, -6.5);
     this.worldGroup.add(neon2);
 
-    const sofa = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.9, 1.4), m.velvet);
-    sofa.position.set(0, 0.45, -4.5);
-    sofa.castShadow = true;
-    sofa.receiveShadow = true;
-    this.worldGroup.add(sofa);
-
-    const table = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.6, 1.6), m.glass);
-    table.position.set(0, 0.3, -2);
-    this.worldGroup.add(table);
+    // Vertical light strips flank the cast without cutting across their faces.
+    for (const side of [-1, 1]) {
+      for (const x of [4.8, 5.1, 5.65]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 3.2, 0.08),
+          side < 0 ? m.neonAccent : m.neonPrimary);
+        strip.position.set(x * side, 1.96, -6.54);
+        this.worldGroup.add(strip);
+      }
+    }
 
     this.lobbyRigs = [];
+    const podium = new THREE.CylinderGeometry(0.44, 0.46, 0.045, 36);
+    const lacquer = new THREE.MeshStandardMaterial({ color: 0x180f29, roughness: 0.38, metalness: 0.4 });
     for (let i = 0; i < 3; i++) {
       const rig = createCharacterRig(i);
-      rig.root.position.set((i - 1) * 1.9, 0, -0.2);
+      const plinth = new THREE.Mesh(podium, lacquer);
+      plinth.position.y = -0.022;
+      plinth.receiveShadow = true;
+      rig.root.add(plinth);
+      rig.ring.position.y = 0.006;
+      rig.root.position.set((i - 1) * this.lobbySpacing, 0.045, -0.2);
       this.worldGroup.add(rig.root);
       this.lobbyRigs.push(rig);
       void assetRegistry.attachModel(rig, i);
     }
 
-    const pt = new THREE.PointLight(0xff72c6, 14, 22, 1.0);
+    const pt = new THREE.PointLight(0xff72c6, 10, 22, 1.0);
     pt.position.set(-4.5, 3.4, -1.5);
-    const pt2 = new THREE.PointLight(0x5ef0ff, 14, 22, 1.0);
+    const pt2 = new THREE.PointLight(0x5ef0ff, 10, 22, 1.0);
     pt2.position.set(4.5, 3.4, -1.5);
-    const frontKey = new THREE.PointLight(0xfff0d4, 16, 18, 1.0);
+    const frontKey = new THREE.PointLight(0xfff0d4, 9, 18, 1.0);
     frontKey.position.set(0, 3.4, 4.2);
     this.worldGroup.add(pt, pt2, frontKey);
   }
 
-  renderLobby(dt: number) {
-    if (!this.reducedMotion) this.lobbyAngle += dt * 0.22;
-    for (let i = 0; i < this.lobbyRigs.length; i++) {
-      updateRigAnimation(this.lobbyRigs[i], "Idle", dt, false, this.lobbyAngle, i, this.reducedMotion);
+  frameLobby(stage: DOMRect) {
+    if (this.inRound || !stage.height) return;
+    // Project a 1.72 m actor into each third of the space above the buttons.
+    const pitch = (stage.width + 12) / 3;
+    const pixelsPerMeter = Math.min(stage.height / 1.98, pitch / 0.94);
+    this.lobbySpacing = pitch / pixelsPerMeter;
+    this.camera.position.set(0, 1.48, 6);
+    this.camera.lookAt(0, 0.86, -0.2);
+    const h = window.innerHeight;
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(h / (2 * pixelsPerMeter * 6.2)));
+    this.camera.setViewOffset(window.innerWidth, h, 0, (h - stage.top - stage.bottom) / 2, window.innerWidth, h);
+  }
+
+  renderLobby(dt: number, hero: number) {
+    if (!this.reducedMotion) this.lobbyAngle += dt * 0.65;
+    for (const [i, rig] of this.lobbyRigs.entries()) {
+      updateRigAnimation(rig, "Idle", dt, false, this.lobbyAngle, i, this.reducedMotion);
+      rig.root.position.x = (i - 1) * this.lobbySpacing;
+      rig.root.rotation.y = (1 - i) * 0.16 + Math.sin(this.lobbyAngle + i) * 0.1;
+      rig.ring.visible = i === hero;
     }
-    const x = Math.sin(this.lobbyAngle) * 2.5;
-    this.camera.position.set(x, 5.0, 8.2);
-    this.camera.lookAt(0, 1.2, -2.5);
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }
@@ -670,6 +785,7 @@ export class ClubRenderer3D {
       }
       if (glbNodes.has(o) || !(o as THREE.Mesh).isMesh) return;
       const mesh = o as THREE.Mesh;
+      if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
       if (mesh.geometry && !sharedGeos.has(mesh.geometry)) {
         mesh.geometry.dispose();
       }
@@ -775,6 +891,11 @@ export class ClubRenderer3D {
 
   mountRound(round: Round3D) {
     this.inRound = true;
+    this.camera.clearViewOffset();
+    this.fpSleeve.color.setHex([0x30315e, 0xa91542, 0x382346][round.hero]);
+    this.fpSkin.color.setHex([0xeda372, 0xf7b180, 0xdb905e][round.hero]);
+    this.fpCuff.color.setHex([0xffebc6, 0xffcd6b, 0x53efd6][round.hero]);
+    this.updateProjection();
     this.fpDynamicFovOffset = 0;
     this.fpRoll = 0;
     this.resetCCTVSnapshot();
@@ -787,7 +908,7 @@ export class ClubRenderer3D {
     this.ceiling.rotation.x = Math.PI / 2;
     this.worldGroup.add(this.ceiling);
 
-    // Create 3 bright, spacious 28x28m floors stacked vertically
+    // Create the three floors in local coordinates.
     for (let f = 0; f < FLOORS; f++) {
       const fg = new THREE.Group();
       fg.position.y = f * FLOOR_HEIGHT;
@@ -803,31 +924,6 @@ export class ClubRenderer3D {
       slab.position.set((GRID_W - 1) / 2, -0.125, (GRID_D - 1) / 2);
       slab.receiveShadow = true;
       fg.add(slab);
-
-      // Luminous overhead recessed LED ceiling panels + perimeter neon skirting strips (clear floor/wall contrast!)
-      for (const lz of [4.5, 13.5, 22.5]) {
-        const panel = new THREE.Mesh(
-          new THREE.BoxGeometry(GRID_W - 6, 0.05, 0.32),
-          m.ledWhite,
-        );
-        panel.position.set((GRID_W - 1) / 2, VIP_ROOM.ceiling - 0.04, lz);
-        fg.add(panel);
-      }
-      // Floor-level glowing perimeter trim strips for instant spatial readability
-      const trimMat = f === 2 ? m.neonAccent : f === 1 ? m.neonPrimary : m.neonExit;
-      for (const pz of [0.58, GRID_D - 1.58]) {
-        const trim = new THREE.Mesh(new THREE.BoxGeometry(GRID_W - 2, 0.07, 0.07), trimMat);
-        trim.position.set((GRID_W - 1) / 2, 0.09, pz);
-        fg.add(trim);
-        const crown = new THREE.Mesh(new THREE.BoxGeometry(GRID_W - 2, 0.09, 0.09), trimMat);
-        crown.position.set((GRID_W - 1) / 2, VIP_ROOM.ceiling - 0.16, pz);
-        fg.add(crown);
-      }
-      for (const px of [0.58, GRID_W - 1.58]) {
-        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, GRID_D - 2), trimMat);
-        trim.position.set(px, 0.09, (GRID_D - 1) / 2);
-        fg.add(trim);
-      }
 
       // Floor 0 grand 4m red carpet straight to EXIT
       if (f === 0) {
@@ -846,20 +942,23 @@ export class ClubRenderer3D {
         }
 
         const exitArch = new THREE.Mesh(
-          new THREE.BoxGeometry(4.4, 0.34, 0.25),
+          new THREE.BoxGeometry(4.4, 0.075, 0.25),
           m.neonExit,
         );
-        exitArch.position.set(13.5, 3.35, 0.3);
+        exitArch.position.set(13.5, 3.59, 0.38);
         fg.add(exitArch);
       }
 
-      // 3x3 Ceiling Light Grid (9 balanced lights per floor -> crisp bright luxury KTV, zero washout, zero dark corners!)
-      const tint = f === 2 ? 0xffe2c2 : f === 1 ? 0xd9f2ff : 0xffeed0;
-      for (const lx of [5.0, 13.5, 22.0]) {
+      // Warm pools along the path, with venue-coloured bounce in the wings.
+      for (const lx of [5, 13.5, 22]) {
         for (const lz of [4.5, 13.5, 22.5]) {
-          const base = f === 0 ? 11.5 : 9.5;
-          const pt = new THREE.PointLight(tint, base, 19, 1.15);
-          pt.position.set(lx, f * FLOOR_HEIGHT + 3.45, lz);
+          const center = lx === 13.5;
+          const tint = center ? (f === 1 ? 0xffcfa9 : 0xffd5a1)
+            : f === 0 ? 0xffd8ab : (lx === 5 ? m.neonAccent : m.neonPrimary).emissive;
+          const base = center ? 9 : 8;
+          const pt = new THREE.PointLight(tint, base, 11.5, 1.55);
+          pt.name = "ceilingLight";
+          pt.position.set(lx, f * FLOOR_HEIGHT + 3.24, lz);
           this.scene.add(pt);
           this.floorLights.push({ light: pt, floor: f, base });
         }
@@ -868,26 +967,16 @@ export class ClubRenderer3D {
 
     // Obstacles (3.8m tall walls, vaultable sofas/tables/ropes, bar counters, marble pillars)
     const wallGeo = new THREE.BoxGeometry(1, VIP_ROOM.ceiling, 1);
-    const pillarGeo = new THREE.CylinderGeometry(0.45, 0.5, VIP_ROOM.ceiling, 16);
+    this.wallEntries = this.floorGroups.map((floor, index) =>
+      new WallBatch(floor, wallGeo, m, round.level.obstacles.filter(o => o.kind === "wall" && o.floor === index))
+    );
 
     for (const o of round.level.obstacles) {
       const fg = this.floorGroups[o.floor];
       const cx = o.x + (o.w - 1) / 2;
       const cz = o.z + (o.d - 1) / 2;
 
-      if (o.kind === "wall") {
-        const mesh = new THREE.Mesh(wallGeo, m.wall);
-        mesh.position.set(cx, VIP_ROOM.ceiling / 2, cz);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        fg.add(mesh);
-        this.wallEntries.push({ mesh, floor: o.floor, x: o.x, z: o.z });
-      } else if (o.kind === "pillar") {
-        const mesh = new THREE.Mesh(pillarGeo, m.brass);
-        mesh.position.set(cx, VIP_ROOM.ceiling / 2, cz);
-        mesh.castShadow = true;
-        fg.add(mesh);
-      } else if (o.kind === "sofa") {
+      if (o.kind === "sofa") {
         const sg = new THREE.Group();
         sg.position.set(cx, 0, cz);
         if (o.floor === 2 && o.x === 15 && o.z === 21) sg.name = "vipBooth";
@@ -912,12 +1001,13 @@ export class ClubRenderer3D {
         );
         trim.position.set(0, 0.84, -0.32);
         fallback.add(base, back, trim);
-        sg.add(fallback);
+        sg.add(fallback, this.contactShadow(m, 0, 0, o.w));
         fg.add(sg);
-        this.furnitureEntries.push({ group: sg, floor: o.floor, x: cx, z: cz });
+        const entry = { group: sg, floor: o.floor, x: cx, z: cz, fallback, model: null as THREE.Group | null };
+        this.furnitureEntries.push(entry);
         void assetRegistry.attachMetricModel(sg, "vip-booth", fallback, {
           scaleX: o.w / 3,
-        });
+        }).then(model => { entry.model = model; });
       } else if (o.kind === "table") {
         const tg = new THREE.Group();
         if (o.floor === 2 && o.x === VIP_ROOM.billX && o.z === VIP_ROOM.billZ)
@@ -958,13 +1048,15 @@ export class ClubRenderer3D {
         tablet.position.set(cx + 0.12, 0.635, cz + 0.14);
         tablet.rotation.y = 0.25;
         clutter.add(tablet);
+        tg.add(this.contactShadow(m, cx, cz, o.w));
         tg.add(fallback, modelAnchor, clutter);
         fg.add(tg);
         this.tableGroups.set(o.id, tg);
-        this.furnitureEntries.push({ group: tg, floor: o.floor, x: cx, z: cz });
+        const entry = { group: tg, floor: o.floor, x: cx, z: cz, fallback, model: null as THREE.Group | null };
+        this.furnitureEntries.push(entry);
         void assetRegistry.attachMetricModel(modelAnchor, "vip-table", fallback, {
           scaleX: o.w / 2,
-        });
+        }).then(model => { entry.model = model; });
       } else if (o.kind === "bar") {
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(o.w - 0.05, o.height, o.d - 0.05),
@@ -986,26 +1078,12 @@ export class ClubRenderer3D {
         const stripBack = strip.clone();
         stripBack.position.z = cz - o.d / 2;
         fg.add(body, top, strip, stripBack);
-      } else if (o.kind === "rope") {
-        for (const px of [o.x, o.x + o.w - 1]) {
-          const post = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.05, 0.12, 0.85, 10),
-            m.brass,
-          );
-          post.position.set(px, 0.425, cz);
-          post.castShadow = true;
-          fg.add(post);
-        }
-        const rope = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.04, 0.04, o.w - 0.7, 10),
-          m.ropeVelvet,
-        );
-        rope.rotation.z = Math.PI / 2;
-        rope.position.set(cx, 0.68, cz);
-        fg.add(rope);
       }
     }
 
+    [this.floor1Fixtures, this.floor2Fixtures, this.vipFixtures].forEach((fixtures, f) => {
+      buildInterior(round.level, f, this.floorGroups[f], fixtures, m);
+    });
     this.buildVIP(this.floorGroups[2], m, allClubBills[round.map] ?? clubBills[0], round);
     this.buildFloor2Bar(this.floorGroups[1], m, round);
     this.buildFloor1Lobby(this.floorGroups[0], m);
@@ -1047,14 +1125,6 @@ export class ClubRenderer3D {
     }
 
     // Interactive Environment Devices (Breakers, Speakers, DJ Booth, Overhead Disco Balls, Bar Wine Rack)
-    const discoMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.1,
-      metalness: 0.95,
-      emissive: 0x6e4cc2,
-      emissiveIntensity: 0.8,
-      flatShading: true,
-    });
     for (const dev of round.level.devices) {
       const fg = this.floorGroups[dev.floor];
       const g = new THREE.Group();
@@ -1096,7 +1166,7 @@ export class ClubRenderer3D {
         // Overhead droppable mirrored disco ball + sweeping colored light!
         const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 8), m.brass);
         rod.position.y = VIP_ROOM.ceiling - 0.35;
-        const ball = new THREE.Mesh(this.discoGeo, discoMat);
+        const ball = new THREE.Mesh(this.discoGeo, m.mirror);
         ball.position.y = VIP_ROOM.ceiling - 0.78;
         ball.name = "discoBall";
         g.add(rod, ball);
@@ -1107,17 +1177,27 @@ export class ClubRenderer3D {
         this.discoSpots.push(sp);
       } else if (dev.kind === "wine_rack") {
         // Illuminated collapsible Bar Wine Rack
-        const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.2, 1.8), m.doorWood);
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.2, 1.8), m.doorWood);
         shelf.position.y = 1.1;
         g.add(shelf);
+        const bottles = new THREE.InstancedMesh(this.bottleGeo, m.doorStaff, 30);
+        const necks = new THREE.InstancedMesh(this.bottleNeckGeo, m.wornBrass, 30);
+        g.add(bottles, necks);
         for (let r = 0; r < 3; r++) {
-          for (let b = -2; b <= 2; b++) {
-            const bt = new THREE.Mesh(
-              this.bottleGeo,
-              b % 2 === 0 ? m.neonPrimary : m.neonAccent,
-            );
-            bt.position.set(0, 0.55 + r * 0.62, b * 0.3);
-            g.add(bt);
+          const y = 0.29 + r * 0.62;
+          const board = new THREE.Mesh(this.vipBox, m.wornBrass);
+          board.scale.set(0.6, 0.065, 1.8);
+          board.position.y = y;
+          const light = new THREE.Mesh(this.vipBox, m.neonAccent);
+          light.scale.set(0.61, 0.025, 1.81);
+          light.position.y = y + 0.045;
+          g.add(board, light);
+          for (let i = 0; i < 10; i++) {
+            const x = i < 5 ? 0.16 : -0.16;
+            const z = (i % 5 - 2) * 0.32;
+            const matrix = new THREE.Matrix4().makeScale(1.85, 1.3, 1.85);
+            bottles.setMatrixAt(r * 10 + i, matrix.setPosition(x, y + 0.21, z));
+            necks.setMatrixAt(r * 10 + i, matrix.setPosition(x, y + 0.41, z));
           }
         }
       } else {
@@ -1160,7 +1240,7 @@ export class ClubRenderer3D {
       const dirZ = Math.sign(st.landingZ - st.z) || -1;
       const pad = new THREE.Mesh(
         new THREE.BoxGeometry(1.9, 0.14, 1.9),
-        st.isEscalator ? m.neonPrimary : m.stairMetal,
+        m.stairMetal,
       );
       pad.position.set(st.x, 0.07, st.z);
       fg.add(pad);
@@ -1174,12 +1254,16 @@ export class ClubRenderer3D {
         fg.add(tread);
       }
       for (const side of [-0.9, 0.9]) {
-        const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.08, 0.95, 2.4),
-          st.isEscalator ? m.neonPrimary : m.brass,
-        );
-        rail.position.set(st.x + side, 0.5, st.z + dirZ * 0.45);
-        fg.add(rail);
+        const rail = new THREE.Mesh(this.vipBox, m.lacquer);
+        rail.scale.set(0.085, 0.88, 2.4);
+        rail.position.set(st.x + side, 0.46, st.z + dirZ * 0.45);
+        const cap = new THREE.Mesh(this.vipBox, m.brass);
+        cap.scale.set(0.13, 0.085, 2.45);
+        cap.position.set(rail.position.x, 0.93, rail.position.z);
+        const line = new THREE.Mesh(this.vipBox, st.isEscalator ? m.neonPrimary : m.neonExit);
+        line.scale.set(0.095, 0.045, 2.41);
+        line.position.set(rail.position.x, 0.79, rail.position.z);
+        fg.add(rail, cap, line);
       }
       const sign = new THREE.Mesh(
         new THREE.ConeGeometry(0.36, 0.62, 4),
@@ -1254,7 +1338,11 @@ export class ClubRenderer3D {
     for (const a of [round.p, ...round.enemies, ...round.cast]) {
       const rig = createCharacterRig(a.id);
       this.worldGroup.add(rig.root);
-      this.actorRigs.set(a, rig);
+      const shadow = this.contactShadow(m, 0, 0, 0.35);
+      shadow.position.y = 0.036;
+      shadow.scale.y = 1;
+      rig.root.add(shadow);
+      this.actorRigs.set(a, Object.assign(rig, { footShadow: shadow }));
       void assetRegistry.attachModel(rig, a.id);
 
       if (a !== round.p) {
@@ -1277,6 +1365,14 @@ export class ClubRenderer3D {
     this.camera.lookAt(this.camLook);
   }
 
+  private contactShadow(m: ClubMaterials, x: number, z: number, width: number) {
+    const shadow = new THREE.Mesh(this.vipFace, m.contact);
+    shadow.scale.set(width + 1.1, 1.95, 1);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.set(x, 0.008, z);
+    return shadow;
+  }
+
   private makeSignMaterial(m: ClubMaterials, text: string, bg: string, fg: string) {
     return m.graphic(512, 112, (g) => {
       g.fillStyle = bg;
@@ -1295,7 +1391,6 @@ export class ClubRenderer3D {
   private buildVIP(floor: THREE.Group, m: ClubMaterials, bill: number, round: Round3D) {
     const room = VIP_ROOM;
     const group = this.vipFixtures;
-    group.clear();
     floor.add(group);
     const box = (x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
       const mesh = new THREE.Mesh(this.vipBox, mat);
@@ -1316,38 +1411,35 @@ export class ClubRenderer3D {
 
     // VIP 303 luxury red carpet aisle & warm acoustic walls
     box(cx, 0.012, 23, 2.0, 0.02, 7.2, m.carpetRed);
-    for (const side of [-1, 1]) {
-      const sideX = cx + side * 4.02;
-      box(sideX, 1.85, 23, 0.08, 3.3, 6.8, m.acousticBurgundy);
-      box(sideX - side * 0.06, 2.0, 23, 0.06, 1.3, 0.16, m.ledWhite);
-      box(cx + side * 1.15, 1.5, faceZ, 0.18, 3.0, 0.18, m.doorWood);
-      box(cx + side * 1.06, 1.5, faceZ + 0.08, 0.05, 3.0, 0.03, m.ledWhite);
-    }
     // VIP 303 Overhead Sign & Giant Illuminated Karaoke Screen
     sign(cx, 3.22, faceZ + 0.06, 1.9, 0.42, this.makeSignMaterial(m, "VIP  303", "#2b1322", "#ffe5a8"));
-    box(10.8, 2.05, 19.62, 2.2, 1.25, 0.14, m.wornBrass);
+    box(10.78, 2.05, 19.62, 2.16, 1.29, 0.14, m.wornBrass);
+    box(10.78, 2.05, 19.699, 2.12, 1.25, 0.024, m.lacquer);
     sign(
-      10.8,
+      10.78,
       2.05,
       19.72,
-      2.1,
-      1.15,
+      2.04,
+      1.16,
       m.graphic(512, 288, (g) => {
-        const grad = g.createLinearGradient(0, 0, 512, 288);
-        grad.addColorStop(0, "#1d163b");
-        grad.addColorStop(1, "#b82e66");
-        g.fillStyle = grad;
-        g.fillRect(0, 0, 512, 288);
-        g.fillStyle = "#fff0cc";
-        g.font = "bold 24px sans-serif";
-        g.fillText("KARAOKE  VIP  303  ·  SÀI GÒN", 28, 46);
-        for (let i = 0; i < 72; i++) {
-          const h = 10 + 54 * (1 + Math.sin(i * 0.26)) * Math.abs(Math.cos(i * 2.1));
-          g.fillRect(30 + i * 6.3, 152 - h / 2, 3.5, h);
-        }
-        g.fillRect(28, 250, 340, 5);
-        g.font = "bold 22px monospace";
-        g.fillText("03:03", 412, 258);
+        g.save();
+        g.scale(1, 288 / 256);
+        drawSkyline(g);
+        g.restore();
+        g.fillStyle = "#120925a8";
+        g.fillRect(0, 182, 512, 106);
+        g.fillStyle = "#fff1cd";
+        g.font = "bold 21px sans-serif";
+        g.fillText("KARAOKE    /    VIP 303", 24, 36);
+        g.font = "italic bold 41px Georgia, serif";
+        g.fillText("Đêm Sài Gòn", 24, 231);
+        g.fillStyle = "#ffffff55";
+        g.fillRect(24, 254, 376, 5);
+        g.fillStyle = "#ff739f";
+        g.fillRect(24, 254, 258, 5);
+        g.fillStyle = "#fff";
+        g.font = "bold 21px monospace";
+        g.fillText("03:03", 420, 263);
       }),
     );
 
@@ -1396,7 +1488,6 @@ export class ClubRenderer3D {
   /** Tầng 2 Open FPS Bar Arena & DJ Booth Signage (North -> South flow) */
   private buildFloor2Bar(floor: THREE.Group, m: ClubMaterials, round: Round3D) {
     const group = this.floor2Fixtures;
-    group.clear();
     floor.add(group);
     const box = (x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
       const mesh = new THREE.Mesh(this.vipBox, mat);
@@ -1418,12 +1509,10 @@ export class ClubRenderer3D {
     box(13.5, 3.25, 13.5, 6.4, 0.28, 2.4, m.doorWood);
     box(13.5, 3.1, 14.72, 6.2, 0.06, 0.06, m.neonAccent);
     box(13.5, 3.1, 12.28, 6.2, 0.06, 0.06, m.neonPrimary);
-    sign(13.5, 3.25, 12.24, 3.4, 0.44, "BAR  TRUNG  TÂM  ·  TẦNG 2", "#261030", "#ffa8e6", true);
-    sign(13.5, 3.25, 14.76, 3.4, 0.44, "BAR  TRUNG  TÂM  ·  TẦNG 2", "#261030", "#ffa8e6", false);
-    for (let i = 0; i < 8; i++) {
-      box(11.1 + i * 0.68, 1.56, 13.5, 0.11, 0.3, 0.11, i % 2 === 0 ? m.neonPrimary : m.neonAccent);
+    for (const side of [-1, 1]) {
+      sign(13.5 + side * 1.85, 3.25, 12.24, 2.12, 0.39, side === 1 ? "BAR TRUNG TÂM" : "TẦNG  2", "#261030", "#ffa8e6", true);
     }
-
+    sign(13.5, 3.25, 14.76, 3.4, 0.44, "BAR  TRUNG  TÂM  ·  TẦNG 2", "#261030", "#ffa8e6", false);
     // North entry signage facing South (+z, flip=true so visible when arriving from North landing z=2!)
     sign(13.5, 3.2, 6.45, 2.8, 0.42, "↓  QUA BAR XUỐNG TẦNG 1  ↓", "#0a4f45", "#66ffc2", true);
     sign(21.5, 3.2, 6.45, 1.9, 0.36, "LỐI NHÂN VIÊN", "#0b4a42", "#a8ffea", true);
@@ -1439,7 +1528,6 @@ export class ClubRenderer3D {
   /** Tầng 1 Grand Marble Atrium Lobby, Reception & Rain-Lit Saigon Street EXIT */
   private buildFloor1Lobby(floor: THREE.Group, m: ClubMaterials) {
     const group = this.floor1Fixtures;
-    group.clear();
     floor.add(group);
     const box = (x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
       const mesh = new THREE.Mesh(this.vipBox, mat);
@@ -1471,7 +1559,7 @@ export class ClubRenderer3D {
     const exitSign = sign(
       13.5,
       3.25,
-      0.28,
+      0.55,
       3.4,
       0.52,
       this.makeSignMaterial(m, "LỐI RA  ·  EXIT", "#064736", "#8affd4"),
@@ -1487,38 +1575,7 @@ export class ClubRenderer3D {
       -3.2,
       10.5,
       4.4,
-      m.graphic(512, 256, (g) => {
-        const sky = g.createLinearGradient(0, 0, 0, 256);
-        sky.addColorStop(0, "#101a38");
-        sky.addColorStop(0.56, "#1f3460");
-        sky.addColorStop(0.62, "#242e45");
-        sky.addColorStop(1, "#121728");
-        g.fillStyle = sky;
-        g.fillRect(0, 0, 512, 256);
-        const bokeh: [number, number, number, string][] = [
-          [90, 120, 28, "rgba(255,224,132,0.68)"],
-          [210, 134, 22, "rgba(255,92,178,0.62)"],
-          [310, 128, 25, "rgba(86,238,255,0.66)"],
-          [420, 118, 30, "rgba(255,224,132,0.64)"],
-        ];
-        for (const [bx, by, br, col] of bokeh) {
-          g.fillStyle = col;
-          g.beginPath();
-          g.arc(bx, by, br, 0, Math.PI * 2);
-          g.fill();
-          g.fillRect(bx - br * 0.35, 160, br * 0.7, 90);
-        }
-        g.strokeStyle = "rgba(195,240,255,0.34)";
-        g.lineWidth = 1.6;
-        for (let i = 0; i < 72; i++) {
-          const rx = (i * 47) % 512;
-          const ry = (i * 31) % 240;
-          g.beginPath();
-          g.moveTo(rx, ry);
-          g.lineTo(rx - 8, ry + 26);
-          g.stroke();
-        }
-      }),
+      m.graphic(512, 256, drawSkyline),
     );
     street.name = "rainStreetBackdrop";
   }
@@ -1529,6 +1586,7 @@ export class ClubRenderer3D {
     const mat = d.isStaff ? m.doorStaff : m.doorWood;
     const leafW = d.width >= 2 ? 0.96 : 0.94;
     const leafH = 2.85;
+    const panels: THREE.Mesh[] = [];
 
     const makeLeaf = (pivotX: number, signDir: 1 | -1) => {
       const piv = new THREE.Group();
@@ -1536,6 +1594,7 @@ export class ClubRenderer3D {
       const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, 0.12), mat);
       leaf.position.set(signDir * (leafW / 2), leafH / 2, 0);
       leaf.castShadow = true;
+      panels.push(leaf);
       const plate = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.14), m.brass);
       plate.position.set(signDir * (leafW - 0.12), 1.12, 0);
       const leverF = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.05), m.brass);
@@ -1553,6 +1612,7 @@ export class ClubRenderer3D {
       m.wall,
     );
     lintel.position.set(d.x, leafH + (VIP_ROOM.ceiling - leafH) / 2, d.z);
+    lintel.name = "lintel:" + d.id;
     fg.add(lintel);
 
     if (d.width >= 2) {
@@ -1560,11 +1620,11 @@ export class ClubRenderer3D {
       const right = makeLeaf(d.x + 0.98, -1);
       left.rotation.y = d.angle;
       right.rotation.y = -d.angle;
-      this.doorVisuals.set(d.id, { left, right });
+      this.doorVisuals.set(d.id, { left, right, panels, lintel });
     } else {
       const left = makeLeaf(d.x - 0.48, 1);
       left.rotation.y = d.angle;
-      this.doorVisuals.set(d.id, { left });
+      this.doorVisuals.set(d.id, { left, panels, lintel });
     }
   }
 
@@ -1890,39 +1950,34 @@ export class ClubRenderer3D {
         : f <= p.floor || (!!transit && f === transit.fromFloor);
     }
 
-    // 1b. Distance furniture culling in FP
+    // Keep the low-poly silhouette beyond the near seating area.
     for (const fe of this.furnitureEntries) {
-      if (fe.group.userData.broken) {
-        fe.group.visible = false;
-        continue;
-      }
-      if (!this.firstPerson) {
-        fe.group.visible = true;
-      } else if (fe.floor !== p.floor) {
-        fe.group.visible = false;
-      } else {
-        fe.group.visible = Math.hypot(fe.x - p.x, fe.z - p.z) < 22;
-      }
+      const distance = Math.hypot(fe.x - p.x, fe.z - p.z);
+      fe.group.visible = !fe.group.userData.broken &&
+        (!this.firstPerson || (fe.floor === p.floor && distance < 22));
+      if (!fe.group.visible || !fe.model) continue;
+      const near = distance < (fe.model.visible ? 8.5 : 7.5);
+      fe.model.visible = near;
+      fe.fallback.visible = !near;
     }
 
-    // 2. Auto Wall-Cutaway (only in 45° diorama)
-    if (this.mats) {
-      for (const w of this.wallEntries) {
-        if (w.floor !== p.floor) continue;
-        const inFront =
-          !this.firstPerson &&
-          w.z >= p.z - 0.2 &&
-          w.z <= p.z + 5.2 &&
-          w.x >= p.x - 2.6 &&
-          w.x <= p.x + 5.2;
-        w.mesh.material = inFront ? this.mats.wallCutaway : this.mats.wall;
-      }
-    }
+    this.wallEntries.forEach((batch, f) => batch.update(!this.firstPerson && f === p.floor, p.x, p.z));
 
     // 3. Double Hinged Doors animation
     for (const d of round.level.doors) {
       const vis = this.doorVisuals.get(d.id);
       if (!vis) continue;
+      // Continue the wall cut through doorways. Keep the handles and moving
+      // panel silhouettes so an open and a closed route still look different.
+      const fade = !this.firstPerson && d.floor === p.floor && d.z >= p.z - 1 &&
+        d.z <= p.z + 5.2 && d.x >= p.x - 2.6 && d.x <= p.x + 5.2;
+      vis.lintel.visible = !fade;
+      if (this.mats) {
+        for (const panel of vis.panels) {
+          panel.material = fade ? this.mats.wallCutaway : d.isStaff ? this.mats.doorStaff : this.mats.doorWood;
+          panel.castShadow = !fade;
+        }
+      }
       let rattle =
         d.state === "slammed" && d.lockedUntil > t && !this.reducedMotion
           ? Math.sin(t * 42) * 0.04
@@ -1936,18 +1991,18 @@ export class ClubRenderer3D {
     }
 
     // 3b. Disco balls, DJ platters & rain
-    if (!this.reducedMotion) {
-      const spinSpd = round.djDropUntil > t || round.isHypeOverdrive ? 5.2 : 1.5;
-      let si = 0;
-      for (const [devId, ball] of this.discoMeshes) {
-        const dev = round.level.devices.find((d) => d.id === devId);
-        if (!dev?.used) ball.rotation.y += dt * spinSpd;
-        const sp = this.discoSpots[si++];
-        if (sp) {
-          sp.visible = !round.isBlackout && !dev?.used;
-          sp.intensity = round.djDropUntil > t ? 16 : 10;
-        }
+    const spinSpd = round.djDropUntil > t || round.isHypeOverdrive ? 5.2 : 1.5;
+    let si = 0;
+    for (const [devId, ball] of this.discoMeshes) {
+      const dev = round.level.devices.find((d) => d.id === devId);
+      if (!this.reducedMotion && !dev?.used) ball.rotation.y += dt * spinSpd;
+      const sp = this.discoSpots[si++];
+      if (sp) {
+        sp.visible = !round.isBlackout && !dev?.used;
+        sp.intensity = round.djDropUntil > t ? 10 : 4.5;
       }
+    }
+    if (!this.reducedMotion) {
       for (const pl of this.djPlatters) pl.rotation.y += dt * (round.djDropUntil > t ? 9 : 2.8);
       if (p.floor === 0) {
         for (const drop of this.rainDrops) {
@@ -1978,12 +2033,19 @@ export class ClubRenderer3D {
       }
     }
 
-    // 4. Crisp Bright KTV Lighting vs Playable Blackout
+    // 4. Keep wayfinding on emergency power while the warm fixtures go out.
     const blackout = round.isBlackout;
-    this.ambientLight.intensity = blackout ? 0.2 : 1.15;
-    this.dirLight.intensity = blackout ? 0.08 : this.firstPerson ? 0.85 : 1.25;
+    this.scene.environmentIntensity = blackout ? 0.09 : 0.65;
+    if (this.mats) {
+      this.mats.ledWhite.emissiveIntensity = blackout ? 0 : 1.9;
+      this.mats.halo.visible = !blackout;
+      this.mats.mirror.emissiveIntensity = blackout ? 0 : 0.7;
+    }
+    this.ambientLight.intensity = blackout ? 0.18 : 0.64;
+    this.dirLight.intensity = blackout ? 0.08 : this.firstPerson ? 0.52 : 1.15;
     for (const fl of this.floorLights) {
-      fl.light.intensity = blackout ? 0 : fl.floor === p.floor ? fl.base : 2.2;
+      fl.light.visible = fl.floor === p.floor;
+      fl.light.intensity = blackout ? 0 : fl.base;
     }
     this.playerFill.visible = !blackout;
     this.playerFill.position.set(p.x, round.worldY + 1.85, p.z);
@@ -2027,6 +2089,14 @@ export class ClubRenderer3D {
       rig.root.visible = show;
       if (!show) continue;
       rig.root.position.set(a.x, a.floor * FLOOR_HEIGHT + a.yOffset, a.z);
+      if (rig.detail) {
+        const { mesh, near, far } = rig.detail;
+        const limit = mesh.geometry === near ? 6.5 : 5.5;
+        const close = this.firstPerson && (a.x - p.x) ** 2 + (a.z - p.z) ** 2 < limit ** 2;
+        mesh.geometry = close ? near : far;
+      }
+      rig.footShadow.visible = !a.stairTransit;
+      rig.footShadow.position.y = 0.036 - a.yOffset;
       if (a.role !== "hero" && a.role !== "npc" && dt > 0 && a.koUntil <= t) {
         let diff = a.yaw - rig.root.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;

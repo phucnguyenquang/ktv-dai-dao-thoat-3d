@@ -27,6 +27,11 @@ export interface CharacterRig {
   ring: THREE.Mesh;
   stunStars: THREE.Group;
   glbLoaded: boolean;
+  detail?: {
+    mesh: THREE.SkinnedMesh;
+    near: THREE.BufferGeometry;
+    far: THREE.BufferGeometry;
+  };
   mixer?: THREE.AnimationMixer;
   actions?: Map<AnimState, THREE.AnimationAction>;
   currentAnim?: AnimState;
@@ -45,10 +50,8 @@ const CLIP_ALIASES: Record<AnimState, string[]> = {
 
 export function modelPathForActor(id: number): string {
   const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/";
-  // Reuse bundled skinned GLBs for additional floor staff (18,19 = waiters, 20 = lobby guard) with zero extra bytes.
-  const mappedId = id === 18 || id === 19 ? 9 : id === 20 ? 10 : id;
-  const prefix = mappedId < 3 ? "hero" : mappedId >= 9 ? "enemy" : "npc";
-  return `${base}models/${prefix}-${mappedId}.glb`;
+  const prefix = id < 3 ? "hero" : id >= 9 ? "enemy" : "npc";
+  return `${base}models/${prefix}-${id}.glb`;
 }
 
 export function modelPathForMetricAsset(name: string): string {
@@ -73,6 +76,7 @@ export interface MetricModelOptions {
 export class AssetRegistry {
   private loader: GLTFLoader;
   private cache = new Map<number, Promise<GLTF | null>>();
+  private distantModels = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
   private metricCache = new Map<string, Promise<GLTF | null>>();
   loadedIds = new Set<number>();
   loadedMetricAssets = new Set<string>();
@@ -176,6 +180,22 @@ export class AssetRegistry {
         obj.receiveShadow = true;
       }
     });
+
+    // Each new NPC has one skinned mesh. Its optional second index stream
+    // reuses the same vertices, skin weights and animation mixer at distance.
+    const mesh = model.getObjectByProperty("isSkinnedMesh", true);
+    if (mesh instanceof THREE.SkinnedMesh && Number.isInteger(mesh.userData.distantIndices)) {
+      const near = mesh.geometry;
+      let far = this.distantModels.get(near);
+      if (!far) {
+        const index = await gltf.parser.getDependency("accessor", mesh.userData.distantIndices);
+        far = new THREE.BufferGeometry();
+        for (const name of Object.keys(near.attributes)) far.setAttribute(name, near.getAttribute(name));
+        far.setIndex(index);
+        this.distantModels.set(near, far);
+      }
+      rig.detail = { mesh, near, far };
+    }
 
     const mixer = new THREE.AnimationMixer(model);
     const actions = new Map<AnimState, THREE.AnimationAction>();

@@ -288,5 +288,128 @@ test("captures bright FPS visual inspection screenshots (VIP 303, Bar Arena, Gra
   await mp.tap("#start");
   await mp.waitForTimeout(450);
   await mp.screenshot({ path: `${outDir}/fps-phone.png` });
+  await mp.setViewportSize({ width: 844, height: 390 });
+  await mp.waitForTimeout(350);
+  await mp.screenshot({ path: `${outDir}/fps-landscape.png` });
   await mctx.close();
+});
+
+test("keeps one floor lit and restores the VIP doorway when leaving cutaway", async ({ page }) => {
+  await page.goto(URL);
+  test.skip(!await page.evaluate(() => !!(window as any).debugKTV3D), "Needs the dev scene");
+  await page.evaluate(() => {
+    const d = (window as any).debugKTV3D;
+    d.start(0, 123);
+    const r = d.round;
+    for (const e of r.enemies) e.until = 90;
+    Object.assign(r.p, { x: 12, z: 16 });
+  });
+  const inspect = () => page.evaluate(() => {
+    const { scene, round } = (window as any).debugKTV3D;
+    const lights: number[] = [];
+    let faded = 0;
+    scene.traverseVisible((o: any) => {
+      if (o.name === "ceilingLight") lights.push(o.intensity);
+      if (o.name === "cutawayWalls") faded += o.count;
+    });
+    return {
+      count: lights.length,
+      powered: lights.filter(v => v > 0).length,
+      faded,
+      lintel: scene.getObjectByName("lintel:d_2_13_19").visible,
+      floor: round.p.floor,
+    };
+  });
+  const normal = { count: 9, powered: 9, faded: 0, lintel: true, floor: 2 };
+  await expect.poll(inspect).toEqual(normal);
+  await page.keyboard.press("Escape");
+  await page.click("#diorama");
+  await expect.poll(inspect).toEqual({ ...normal, faded: 6, lintel: false });
+  await page.keyboard.press("Escape");
+  await page.click("#diorama");
+  await expect.poll(inspect).toEqual(normal);
+  await page.evaluate(() => {
+    const r = (window as any).debugKTV3D.round;
+    r.breakerFloor = 2;
+    r.breakerBlackoutUntil = r.t + 30;
+  });
+  await expect.poll(inspect).toEqual({ ...normal, powered: 0 });
+});
+
+test("loads the full NPC cast and changes detail without replacing the skeleton", async ({ page }) => {
+  await page.goto(URL);
+  test.skip(!await page.evaluate(() => !!(window as any).debugKTV3D), "Needs the dev scene");
+  await page.evaluate(() => {
+    const d = (window as any).debugKTV3D;
+    d.start(0, 123);
+    for (const e of d.round.enemies) e.until = 90;
+  });
+  const inspectCast = () => page.evaluate(() => {
+    const { scene } = (window as any).debugKTV3D;
+    const actors: string[] = [];
+    scene.traverse((obj: any) => {
+      if (obj.isSkinnedMesh && obj.userData.distantIndices != null && obj.skeleton.bones.length === 13)
+        actors.push(obj.name);
+    });
+    const manager = scene.getObjectByName("Manager");
+    return {
+      count: actors.length,
+      distinct: new Set(actors).size,
+      triangles: manager?.geometry.index.count / 3,
+      skeleton: manager?.skeleton.uuid,
+    };
+  });
+  await expect.poll(async () => (await inspectCast()).distinct).toBe(12);
+  const far = await inspectCast();
+  expect(far.count).toBe(12);
+  expect(far.triangles).toBeGreaterThan(0);
+  expect(far.triangles).toBeLessThan(2200);
+  await page.evaluate(() => {
+    (window as any).debugKTV3D.round.p.z = 20.5;
+  });
+  await expect.poll(async () => (await inspectCast()).triangles).toBeGreaterThan(far.triangles);
+  const near = await inspectCast();
+  expect(near.triangles).toBeLessThanOrEqual(8000);
+  expect(near.skeleton).toBe(far.skeleton);
+  await page.evaluate(() => {
+    (window as any).debugKTV3D.round.p.z = 24.5;
+  });
+  await expect.poll(inspectCast).toEqual(far);
+});
+
+test("frames all three heroes above their picks and carries Bon's outfit into FPS", async ({ page }) => {
+  await page.goto(URL);
+  test.skip(!await page.evaluate(() => !!(window as any).debugKTV3D), "Needs the dev scene");
+  for (const [width, height] of [[1280, 800], [390, 844], [568, 320], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => page.evaluate(() => {
+      const { scene, camera } = (window as any).debugKTV3D;
+      const stage = document.querySelector("#heroStage")!.getBoundingClientRect();
+      if (stage.height < 80) return false;
+      return ["Phuc", "Ga", "Bon"].every((name, i) => {
+        const model = scene.getObjectByName(name);
+        if (!model?.isSkinnedMesh || model.skeleton.bones.length !== 13 ||
+            model.geometry.index.count / 3 > 8000 || !model.geometry.attributes.color) return false;
+        const pick = document.querySelector("#pick" + i)!.getBoundingClientRect();
+        return [0, 1.8].every(y => {
+          const point = model.localToWorld(model.position.clone().set(0, y, 0)).project(camera);
+          const xPx = (1 + point.x) * innerWidth / 2;
+          const yPx = (1 - point.y) * innerHeight / 2;
+          return xPx > pick.left && xPx < pick.right && yPx > stage.top && yPx < pick.top;
+        });
+      });
+    })).toBe(true);
+  }
+  await page.click("#pick2");
+  await page.click("#start");
+  await expect.poll(() => page.evaluate(() => {
+    const { camera } = (window as any).debugKTV3D;
+    const hand = camera.getObjectByName("fpLeftHand");
+    const colors: string[] = [];
+    hand.getObjectByName("glb:fp-hand")?.traverse((o: any) => {
+      if (o.isMesh) colors.push(o.material.color.getHexString());
+    });
+    return !camera.view?.enabled && !!hand.getObjectByName("wristwatch") &&
+      colors.includes("382346") && colors.includes("53efd6");
+  })).toBe(true);
 });

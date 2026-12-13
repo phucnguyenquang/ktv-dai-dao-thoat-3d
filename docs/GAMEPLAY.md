@@ -2,6 +2,18 @@
 
 Phúc, Gà and Bon have 47,000đ between them and a 4,880,000đ–128,880,000đ karaoke bill across **5 Saigon KTV venues** starting on **Tầng 3 (VIP Suites)**. Escape down through **Tầng 2 (Đấu Trường Bar & Quầy DJ)** to **Tầng 1 (Đại Sảnh Lễ Tân)** and reach the 4m-wide glowing glass `EXIT` doors before time expires (`120s` standard, `95s` in Đế Vương Penthouse).
 
+## Choosing a hero
+
+Select a name in the lobby. The gold ring moves to the chosen hero. You can check their appearance in the lobby or the 45° view. In first person, the sleeves and cuffs match the selection.
+
+| Hero | How to recognize them | Starting HP |
+| --- | --- | ---: |
+| Phúc | Navy jacket, ivory shirt and gold pendant | 100 |
+| Gà | Burgundy jacket, bow tie and gold microphone | 115 |
+| Bon | Sunglasses, plum coat, mint cuffs and a fan of notes | 100 |
+
+Costume accessories are visual details. Check the HUD for the items you actually carry. The 3.1.0 visual update keeps the same abilities, timers, routes and scoring.
+
 ## First-Person Default & View Switching
 
 - **First-person (FPS) is the default view** on both desktop and mobile touch. Returning to the lobby keeps FPS active; players can opt into the classic **Góc nhìn 45°** diorama from the lobby toggle or mid-run from the Pause menu (`Esc`), with both views running on one shared simulation.
@@ -16,6 +28,10 @@ Corridors are `3–4 m` wide with **`2 m` symmetrical double doors**, tactical c
 - **Tầng 3 (Floor index 2 — Khu Phòng VIP & Đại Lộ Neon)**: Start in spacious **VIP 303** (`x=10..17, z=20..26`) with starter **Micro Karaoke** and **Chậu hoa KTV** immediately in sight, wide double doorway into the 3-lane Neon Boulevard (VIP 301 Singing Room left, Central Neon Boulevard middle, Pantry/Service right), descending North at `z = 5 → 2`.
 - **Tầng 2 (Floor index 1 — Đấu Trường Bar & Quầy DJ)**: Land at the real-space North stair foyer (`z = 2`) and fight Southward around the open **Central Island Bar** (`x=11..16, z=13..14`), **DJ Vinahouse Booth**, collapsible **Bar Wine Rack**, overhead droppable **Disco Ball**, and East service flank to the South stairs at `z = 22 → 25`.
 - **Tầng 1 (Floor index 0 — Đại Sảnh Lễ Tân & Cửa Kính EXIT)**: Land at the South foyer (`z = 25`) and charge Northward down the 4m red carpet lined with marble columns, vaultable velvet stanchions, flower pots, East Reception Desk, and the 4m-wide glowing glass `EXIT` overlooking rain-lit Saigon streets.
+
+### Finding your way
+
+Look for the karaoke display and neon panels in VIP 303, the stocked island bar on Tầng 2 and the chandeliers above the red carpet on Tầng 1. Follow the stair signs between floors. In the 45° view, nearby walls, doors and lintels fade to keep the route visible. Fading has no effect on collisions.
 
 ## Health (HP), Survival & 60-Second K.O. System
 

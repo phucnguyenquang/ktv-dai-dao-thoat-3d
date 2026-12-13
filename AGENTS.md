@@ -30,13 +30,13 @@ Use this workflow with any coding agent. No chat history, agent memory, hosted s
 
 - Keep player-facing copy in Vietnamese with correct accents. Preserve the realistic KTV diorama setting, clear 3D sightlines (Auto Wall-Cutaway), readable exits and responsive touch controls.
 - Put 3D rules, multi-floor geometry, vaulting, hinged doors, timers and AI in `src/sim3d.ts`, `src/level3d.ts` and `src/nav3d.ts`. Keep them 100% independent of Three.js, browser storage and DOM APIs. Use simulation seconds for gameplay effects.
-- Keep Three.js PBR rendering, lighting, shadows and post-processing in `src/renderer3d.ts`, procedural PBR materials in `src/materials.ts`, model/rig loading in `src/assets.ts`, UI/input/audio integration and saves in `src/main.ts`, and responsive overlays in `src/style.css`.
+- Keep Three.js PBR rendering, lighting, shadows and post-processing in `src/renderer3d.ts`, batched interior geometry and skyline details in `src/interior3d.ts`, procedural PBR materials in `src/materials.ts`, model/rig loading in `src/assets.ts`, UI/input/audio integration and saves in `src/main.ts`, and responsive overlays in `src/style.css`.
 - Keep the adaptive Web Audio engine in `src/audio.ts` and shuffled Vietnamese dialogue in `src/dialogue.ts`. Avoid consuming simulation randomness for presentation.
 - Reproduce bugs before fixing them and add focused tests in `sim3d.test.ts`.
 
 ## Verify and hand off
 
 1. Run `npm test` and `npm run build` for code, configuration or release changes. The audit reads Git's index, so stage intended tracked paths when checking a release.
-2. For browser/WebGL changes run the [Chrome WebGL smoke test](docs/QA.md) (`npx playwright test browser3d.spec.ts`) and inspect phone and desktop widths. Report any unavailable checks separately.
+2. For browser/WebGL changes run the [Chrome WebGL smoke test](docs/QA.md) (`npx playwright test browser3d.spec.ts`) and inspect phone and desktop widths. Set `KTV3D_SHOT_DIR` outside the checkout to include the visual capture test. Report any unavailable checks separately.
 3. Update [gameplay](docs/GAMEPLAY.md) when rules change, [assets](docs/ASSETS_3D.md) when the model pipeline changes, [the tracker](docs/TRACKER.md) when status changes, and [the changelog](CHANGELOG.md) for release-worthy changes.
 4. Review the diff and tracked file list. Summarize what changed, tests run, remaining risks and whether a deployment happened.

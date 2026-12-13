@@ -83,11 +83,12 @@ button:active {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  gap: clamp(6px, 1.55vh, 16px);
   padding: max(16px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom));
   background: linear-gradient(
     rgba(9, 6, 22, 0.72) 0%,
-    rgba(9, 6, 22, 0.15) 45%,
+    rgba(9, 6, 22, 0.04) 38%,
+    rgba(9, 6, 22, 0.06) 63%,
     rgba(9, 6, 22, 0.88) 100%
   );
   text-align: center;
@@ -134,10 +135,13 @@ header strong {
   border-radius: 4px;
   font-size: clamp(11px, 1.3vw, 15px);
 }
+#heroStage, .trio {
+  width: min(94vw, 680px);
+}
+#heroStage { flex: 1; }
 .trio {
   display: flex;
   gap: 12px;
-  width: min(94vw, 680px);
 }
 .pick {
   flex: 1;
@@ -972,9 +976,16 @@ small {
 #pauseLayer :is(h2, .mix, label), dialog :is(p, h2, .mix, label) { touch-action: pan-y; }
 #reduceMotion, #showRadar { width: 22px; height: 22px; }
 .reduced *, .reduced *::after { transition: none; animation: none; }
+@media (min-width: 1050px) {
+  #hud.eyes #toast { top: max(12px, env(safe-area-inset-top)); }
+}
 @media (max-width: 570px) {
   #record span { display: none; }
   #lobby nav { width: 100%; }
+  #lobby nav button { padding: 5px 8px; }
+  #lobby .pick { padding: 8px 4px; }
+  #lobby .venue { padding: 4px 7px; font-size: 12px; }
+  #lobby #start { font-size: clamp(14px, 5vw, 20px); padding: 8px 12px; }
   #viewMode { padding: 6px 8px; font-size: 13px; }
   aside { gap: 5px; }
   #top { gap: 5px; left: 8px; right: 8px; }
@@ -992,14 +1003,32 @@ small {
     font-size: 11px;
     padding: 6px 10px;
   }
+  #hud.touch #hpPanel { bottom: max(166px, calc(env(safe-area-inset-bottom) + 154px)); }
   #hud.touch #chain { top: 112px; left: 8px; right: auto; }
   #hud.touch .actions button { max-width: 30vw; font-size: 11px; padding: 5px 8px; min-height: 38px; }
   #weaponDock { right: 8px; bottom: 110px; gap: 5px; }
   .wSlot { min-width: 96px; padding: 4px 18px 4px 7px; }
   .wSlot b { font-size: 11px; }
   #hud.touch #bearing { bottom: 155px; }
-  #coldOpen { flex-direction: column; align-items: center; gap: 6px; bottom: 238px; transform: translateX(-50%) scale(0.84); }
+  #coldOpen { width: 95vw; gap: 6px; bottom: max(245px, 29vh); align-items: stretch; }
+  .coReceipt, .coWallet { padding: 6px 8px; align-content: center; }
+  .coReceipt { flex: 1; }
+  .coWallet { flex: 1.2; }
+  .coReceipt span, .coWallet em { display: none; }
+  .coReceipt strong { font-size: 14px; }
+  .coWallet span { font-size: 11px; }
   #radioTicker { bottom: 195px; }
+}
+@media (max-height: 680px) {
+  #lobby { gap: 6px; }
+  #lobby h1 { font-size: clamp(24px, 5vh, 34px); }
+  .pick { padding: 6px; }
+  .pick b { font-size: 17px; }
+}
+@media (max-height: 600px) and (max-width: 570px) {
+  #lobby { padding: 6px 8px 12px; }
+  #lobby header i { display: none; }
+  #lobby footer { gap: 5px; }
 }
 @media (max-height: 500px) {
   #lobby { padding: 6px 16px 12px; }
@@ -1011,15 +1040,35 @@ small {
   footer { gap: 5px; }
   #start { min-height: 40px; padding: 4px 22px; }
   #radarWrap, #radarCanvas { width: 82px; height: 82px; }
-  #hud.touch #hpPanel { bottom: 122px; width: 178px; }
+  #hud.touch #hpPanel { bottom: max(140px, calc(env(safe-area-inset-bottom) + 118px)); width: 178px; }
   #weaponDock { bottom: 92px; }
   #hud.touch .actions { gap: 5px; bottom: 8px; }
   #hud.touch .actions button { font-size: 12px; min-height: 36px; }
   #hud.touch #toast { top: 60px; font-size: 12px; }
-  #coldOpen { bottom: 12px; transform: translateX(-50%) scale(0.84); }
+  #coldOpen { bottom: 14px; width: min(40vw, 320px); gap: 6px; align-items: center; }
+  .coReceipt, .coWallet { flex: 1; padding: 6px; }
+  .coReceipt span, .coWallet em { display: none; }
+  .coReceipt strong { font-size: 14px; }
   .cctvPreview { max-width: 170px; }
   .result { overflow-y: auto; justify-content: safe center; }
   #pauseLayer { gap: 7px; padding: 8px; }
   #pauseLayer .mix { margin: 0; gap: 3px; }
   #pauseLayer button { padding: 5px 12px; min-height: 42px; }
+}
+@media (max-width: 570px), (max-height: 500px) {
+  #hud.touch #hpPanel { gap: 3px; }
+  .hpRow, #slipperTag { font-size: 10px; }
+  .hpTrack { height: 8px; }
+}
+
+/* Reserve room for the models when the venue selector wraps in landscape. */
+@media (max-height: 410px) and (orientation: landscape) {
+  #lobby { gap: 5px; padding: 5px 10px 10px; }
+  #lobby header { display: flex; gap: 12px; align-items: center; transform: none; }
+  #lobby h1 { font-size: 20px; text-shadow: 0 3px #fa721b; }
+  #lobby .pick { flex-direction: row; gap: 6px; padding: 4px; min-height: 38px; }
+  #lobby .pick span { font-size: 11px; }
+  #lobby footer { grid-template-columns: 1fr auto; gap: 8px; max-width: 800px; }
+  #lobby .venue { padding: 3px 6px; min-height: 32px; font-size: 11px; }
+  #lobby #start { width: 150px; min-height: 54px; font-size: 14px; padding: 4px; }
 }

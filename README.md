@@ -1,10 +1,19 @@
 # KTV Đại Đào Thoát 3D (Bản FPS Hành Động)
 
-Phiên bản **First-Person KTV Fighter 3D (Realistic PBR)** của *KTV Đại Đào Thoát* — mặc định chơi ở **Góc nhìn thứ nhất (FPS)** (vẫn giữ chế độ 45° Diorama tùy chọn) trên **5 quán karaoke 3 tầng rộng thoáng (`28×28m`, trần `3,8m`, cửa đôi `2m`, cầu thang chữ S thật không xuyên tường)**. Lướt qua **Micro, Chậu hoa, Chai bia, Ghế bar, Bình chữa cháy, Chân micro đứng…** để **tự động nhặt vào 2 ô vũ khí**, chiến đấu với **thanh máu cho người chơi, địch & toàn bộ NPC**, **hạ gục (K.O.)** cả địch lẫn NPC rơi đồ + hồi máu (tỉnh lại sau `60 giây`), kết hợp **Cú Đá đạp bung cửa**, **Đánh Tụ Lực**, **Phản Đòn tước dùi cui**, **Chốt Hạ hồi máu**, **ném rụng Quả cầu Disco**, **Thanh Độ Quẩy CHÁY PHỐ**, **Mini-Radar tròn**, và **Hóa đơn nhiệt PNG 2.0 kèm ảnh CCTV hiện trường**.
+[Chơi ngay trên GitHub Pages](https://phucnguyenquang.github.io/ktv-dai-dao-thoat-3d/) · [Nhật ký phiên bản](CHANGELOG.md)
+
+Trong ví chỉ còn **47.000đ**. Chọn Phúc, Gà hoặc Bon để tìm đường từ phòng VIP 303 xuống sảnh và thoát khỏi quán trước khi hết giờ. Cả năm quán đều có ba tầng. Bạn có thể chuyển giữa góc nhìn thứ nhất và góc nhìn 45° ngay trong trận.
+
+## Điểm mới ở bản 3.1.0
+
+- **Ba nhân vật chính** xuất hiện trên bục chọn nhân vật. Vòng vàng đánh dấu người bạn đã chọn. Màu tay áo và cổ tay áo cũng thay đổi theo nhân vật khi chơi ở góc nhìn thứ nhất.
+- **Mười hai NPC** có tạo hình riêng. Trang phục và phụ kiện giúp bạn phân biệt sáu người hỗ trợ với sáu người truy đuổi.
+- **Ba tầng** có những điểm mốc dễ nhận ra, từ màn hình karaoke ở phòng VIP đến quầy bar và đèn chùm ở sảnh. Ở góc nhìn 45°, phần tường và khung cửa che khuất nhân vật sẽ mờ đi.
+- Trò chơi giảm chi tiết của NPC và nội thất ở xa, đồng thời chỉ bật cụm đèn trần của tầng hiện tại. Luật chơi, chỉ số và cách tính điểm vẫn giữ nguyên.
 
 ## Tiếp tục phát triển
 
-**For any AI agent** — Read [AGENTS.md](AGENTS.md#resume-a-development-window) and [the live handoff](docs/TRACKER.md#resume-here). Run `npm run resume` to see the current window, acceptance criteria and next action. No previous chat or installed dependencies are needed.
+Đọc [hướng dẫn làm việc](AGENTS.md#resume-a-development-window) và [bảng bàn giao](docs/TRACKER.md#resume-here). Với Node.js 24 trở lên, bạn có thể kiểm tra tiến độ trước khi cài các gói phụ thuộc.
 
 ```sh
 git status -sb
@@ -36,7 +45,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 - `npm test` — chạy toàn bộ 42 bài kiểm thử mô phỏng 3D (`sim3d.test.ts`).
 - `npm run build` — kiểm tra TypeScript, dựng bản phát hành và chạy `audit.mjs`.
-- `KTV3D_URL=http://127.0.0.1:5173/ npx playwright test browser3d.spec.ts` — kiểm thử WebGL trên Google Chrome.
+- `KTV3D_URL=http://127.0.0.1:5173/ npx playwright test browser3d.spec.ts` — kiểm thử WebGL trên Google Chrome. Đặt thêm `KTV3D_SHOT_DIR` theo [hướng dẫn QA](docs/QA.md#repeatable-checks) để chạy đủ 7 bài kiểm thử và lưu ảnh ngoài thư mục dự án.
 
 ## Tài liệu dự án
 
